@@ -201,7 +201,7 @@ export default function Home() {
   const [bgAppParse, setBgAppParse] = useState<
     | { kind: "idle" }
     | { kind: "parsing"; filename: string }
-    | { kind: "failed"; filename: string }
+    | { kind: "failed"; filename: string; message?: string }
   >({ kind: "idle" });
   // Names of extra application files the user dropped that we ignored
   // (1 image + N apps where N > 1 — we keep the stem-matched one and
@@ -448,8 +448,8 @@ export default function Home() {
   /** Parse an application file via /api/application/parse and feed the
    *  result into the existing pre-fill state. Surfaces a `bgAppParse`
    *  status the form panel can render as a "Parsing …" pill so the
-   *  user knows fields will land in a moment. Failures degrade
-   *  silently — the reviewer can still fill the form manually.
+   *  user knows fields will land in a moment. Parse errors appear
+   *  above the form so the reviewer can correct the application.
    *
    *  When `imageFilename` is supplied (single-image flow with a
    *  multi-row manifest, batch flow), the route can pick the row
@@ -465,7 +465,14 @@ export default function Home() {
       if (imageFilename) fd.append("imageFilename", imageFilename);
       const res = await fetch("/api/application/parse", { method: "POST", body: fd });
       if (!res.ok) {
-        setBgAppParse({ kind: "failed", filename: file.name });
+        const body = await res.json().catch(() => null);
+        setBgAppParse({
+          kind: "failed",
+          filename: file.name,
+          message: body?.code === "parse-failed" && typeof body.error === "string"
+            ? body.error
+            : undefined,
+        });
         return;
       }
       const body = (await res.json()) as ApplicationParsePayload & {
@@ -479,7 +486,6 @@ export default function Home() {
           warnings: body.warnings ?? [],
           confidence: body.confidence,
         });
-        setBgAppParse({ kind: "idle" });
       } else {
         setBgAppParse({ kind: "failed", filename: file.name });
       }
@@ -1013,6 +1019,7 @@ export default function Home() {
   }
 
   function handleApplicationParsed(payload: ApplicationParsePayload) {
+    setBgAppParse({ kind: "idle" });
     setAppPrefill((prev) => ({
       fields: payload.fields,
       source: payload.source,
@@ -1144,7 +1151,8 @@ export default function Home() {
               className="rounded-lg border-l-4 border-yellow-500 bg-yellow-50 p-3 text-sm text-yellow-900 dark:border-yellow-400 dark:bg-yellow-950/60 dark:text-yellow-200"
             >
               <span aria-hidden className="mr-1">⚠</span>
-              Couldn&apos;t auto-parse <span className="font-mono">{bgAppParse.filename}</span>. Try a different format, upload via the field below, or fill the form manually.
+              Couldn&apos;t auto-parse <span className="font-mono">{bgAppParse.filename}</span>.{" "}
+              {bgAppParse.message || "Try a different format, upload via the field below, or fill the form manually."}
             </div>
           )}
           {ignoredApps.length > 0 && (

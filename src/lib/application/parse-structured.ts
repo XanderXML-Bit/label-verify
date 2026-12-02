@@ -42,30 +42,30 @@ function stemOf(filename: string): string {
   return (dot > 0 ? base.slice(0, dot) : base).toLowerCase();
 }
 
-/** Pick the row matching `imageFilename` out of a list. Returns the
- *  index of the match, or -1 if none. Matches first on the exact
- *  basename, then on the filename stem (handles `.jpg` vs `.png` or
- *  paths with directories). */
+/** Prefer a unique basename match. Compare stems only when no basename matches. */
 function pickRowByFilename(
   rows: Record<string, string>[],
   imageFilename: string,
   filenameColumn: string,
-): number {
-  const targetBase = basename(imageFilename).toLowerCase();
-  const targetStem = stemOf(imageFilename);
-  let exactMatch = -1;
-  let stemMatch = -1;
-  for (let i = 0; i < rows.length; i++) {
-    const v = rows[i]?.[filenameColumn];
-    if (!v) continue;
-    const rowBase = basename(v).toLowerCase();
-    if (rowBase === targetBase) {
-      exactMatch = i;
-      break;
-    }
-    if (stemOf(v) === targetStem) stemMatch = i;
+): Record<string, string> | undefined {
+  const target = basename(imageFilename);
+  const targetBase = target.toLowerCase();
+  const targetStem = stemOf(target);
+  const exact = rows.filter((row) => {
+    const name = row[filenameColumn];
+    return name && basename(name).toLowerCase() === targetBase;
+  });
+  const matches = exact.length ? exact : rows.filter((row) => {
+    const name = row[filenameColumn];
+    return name && stemOf(name) === targetStem;
+  });
+
+  if (matches.length > 1) {
+    throw new Error(
+      `Multiple manifest rows match image "${target}". Upload a manifest with only the intended row for this image.`,
+    );
   }
-  return exactMatch >= 0 ? exactMatch : stemMatch;
+  return matches[0];
 }
 
 export function parseApplicationJson(
@@ -87,13 +87,13 @@ export function parseApplicationJson(
     // `filenameColumn` for both filename-keyed object maps (synthesized
     // `filename` field) and array-of-rows with a real filename column.
     if (options.imageFilename && shape.hasFilenameColumn && shape.filenameColumn) {
-      const idx = pickRowByFilename(
+      const row = pickRowByFilename(
         shape.rows,
         options.imageFilename,
         shape.filenameColumn,
       );
-      if (idx >= 0) {
-        return { fields: rowToDeclared(shape.rows[idx]!), warnings };
+      if (row) {
+        return { fields: rowToDeclared(row), warnings };
       }
       warnings.push(
         `Manifest has ${shape.rows.length} rows but none matched image "${basename(options.imageFilename)}"; using the first row instead. Verify the manifest's filename column matches the uploaded image's filename.`,
@@ -125,13 +125,13 @@ export function parseApplicationCsv(
 
   if (shape.kind === "multi-row") {
     if (options.imageFilename && shape.hasFilenameColumn && shape.filenameColumn) {
-      const idx = pickRowByFilename(
+      const row = pickRowByFilename(
         shape.rows,
         options.imageFilename,
         shape.filenameColumn,
       );
-      if (idx >= 0) {
-        return { fields: rowToDeclared(shape.rows[idx]!), warnings };
+      if (row) {
+        return { fields: rowToDeclared(row), warnings };
       }
       warnings.push(
         `CSV manifest has ${shape.rows.length} rows but none matched image "${basename(options.imageFilename)}"; using the first row instead.`,
