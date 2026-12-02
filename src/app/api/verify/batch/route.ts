@@ -31,6 +31,7 @@ import {
   type ApplicationFingerprint,
   type ImageFingerprint,
   type PairingSummary,
+  type SkippedImage,
 } from "@/lib/batch-pairing";
 import { preprocessImage } from "@/lib/preprocess";
 import { GeminiFlashExtractor } from "@/lib/vision/gemini";
@@ -204,6 +205,11 @@ export const POST = withRequestId(async (req) => {
   }
   const itemUploads: number[] = [];
   const pairingErrors: string[] = [];
+  const skippedImages: SkippedImage[] = [];
+  function rejectMatchedImage(file: File, detail: string) {
+    skippedImages.push({ image: file.name, upload: uploadIndex.get(file)!, reason: "matched-invalid", detail });
+    pairingErrors.push(`${file.name}: ${detail}`);
+  }
   // Non-fatal pairing notes — surfaces things like "scanned PDF was
   // parsed via vision OCR fallback at low confidence; verify the
   // declared values for this row." Distinguished from pairingErrors
@@ -271,6 +277,7 @@ export const POST = withRequestId(async (req) => {
     if (duplicateKey !== undefined) return rejectManifestStem(duplicateKey);
 
     const pairs: Array<{ image: string; application: string; stem: string }> = [];
+    const matchedImages = new Set<File>();
     for (let i = 0; i < manifestRows.length; i++) {
       const row = manifestRows[i]!;
       const filename = filenames[i]!;
@@ -283,21 +290,22 @@ export const POST = withRequestId(async (req) => {
         pairingErrors.push(`Row ${i}: no uploaded image matches "${filename}".`);
         continue;
       }
+      matchedImages.add(file);
       if (file.size > MAX_IMAGE_BYTES) {
-        pairingErrors.push(`Row ${i} (${filename}): image exceeds 10MB.`);
+        rejectMatchedImage(file, "Image exceeds 10 MB. Upload a smaller image.");
         continue;
       }
       if (!ACCEPTED_MIME.has(file.type)) {
-        pairingErrors.push(
-          `Row ${i} (${filename}): unsupported MIME ${file.type}.`,
-        );
+        rejectMatchedImage(file, `Image type ${file.type || "unknown"} is unsupported. Upload a JPEG, PNG, WebP, or HEIC image.`);
         continue;
       }
       const declaredCandidate = rowToDeclared(row);
       const parsed = DeclaredFieldsSchema.safeParse(declaredCandidate);
       if (!parsed.success) {
-        pairingErrors.push(
-          `Row ${i} (${filename}): declared fields invalid — ${parsed.error.issues[0]?.message}`,
+        const issue = parsed.error.issues[0]!;
+        rejectMatchedImage(
+          file,
+          `Manifest row ${i + 1} (${filename}): declared fields invalid (${issue.path.join(".")}: ${issue.message}). Correct the row and submit again.`,
         );
         continue;
       }
@@ -312,8 +320,10 @@ export const POST = withRequestId(async (req) => {
       });
       pairs.push({ image: file.name, application: "manifest", stem: pairingStem(filename) });
     }
-    const namedImages = new Set(pairs.map((p) => p.image));
-    const unnamedImages = imageFiles.filter((f) => !namedImages.has(f.name));
+    const unnamedImages = imageFiles.filter((f) => !matchedImages.has(f));
+    for (const file of unnamedImages) {
+      skippedImages.push({ image: file.name, upload: uploadIndex.get(file)!, reason: "unmatched" });
+    }
     pairing = {
       mode: "manifest",
       totalItems: items.length,
@@ -323,11 +333,7 @@ export const POST = withRequestId(async (req) => {
       unpairedApplications: [],
       ignored: [],
       submittedImages: imageFiles.length,
-      skippedImages: unnamedImages.map((f) => ({
-        image: f.name,
-        upload: uploadIndex.get(f) ?? -1,
-        reason: "unmatched" as const,
-      })),
+      skippedImages,
     };
   } else {
     // ─── Path 2: auto-pair by filename stem ──────────────────────────────
@@ -651,18 +657,20 @@ export const POST = withRequestId(async (req) => {
     pairing = summarize(pairResult, pairingMode);
     const stemPathApps = filesForStemPath.filter((f) => classifyFile(f) === "application");
     pairing.submittedImages = candidateImages.length;
-    pairing.skippedImages = pairResult.unpairedImages.map((img) => {
-      const upload = uploadIndex.get(img) ?? -1;
+    for (const img of pairResult.unpairedImages) {
+      const upload = uploadIndex.get(img)!;
       if (!ambiguousImages.has(img)) {
-        return { image: img.name, upload, reason: "unmatched" as const };
+        skippedImages.push({ image: img.name, upload, reason: "unmatched" });
+      } else {
+        skippedImages.push({
+          image: img.name,
+          upload,
+          reason: "ambiguous",
+          applications: competingApplications(img, stemPathApps).map((a) => a.name),
+        });
       }
-      return {
-        image: img.name,
-        upload,
-        reason: "ambiguous" as const,
-        applications: competingApplications(img, stemPathApps).map((a) => a.name),
-      };
-    });
+    }
+    pairing.skippedImages = skippedImages;
     if (broadcastFired) {
       pairing.broadcast = true;
     }
@@ -676,10 +684,10 @@ export const POST = withRequestId(async (req) => {
       }
     }
 
-    const conflicts = (pairing.skippedImages ?? []).filter((x) => x.reason === "ambiguous");
+    const conflicts = skippedImages.filter((x) => x.reason === "ambiguous");
     if (pairResult.paired.length === 0 && conflicts.length > 0) {
       const named = conflicts
-        .map((x) => `${x.image} matches ${x.applications?.join(", ")}`)
+        .map((x) => `${x.image} matches ${x.applications.join(", ")}`)
         .join("; ");
       return NextResponse.json(
         {
@@ -719,11 +727,11 @@ export const POST = withRequestId(async (req) => {
     }
     for (const { imageFile, applicationFile, stem: s, source } of pairResult.paired) {
       if (imageFile.size > MAX_IMAGE_BYTES) {
-        pairingErrors.push(`${imageFile.name}: image exceeds 10MB.`);
+        rejectMatchedImage(imageFile, "Image exceeds 10 MB. Upload a smaller image.");
         continue;
       }
       if (!ACCEPTED_MIME.has(imageFile.type)) {
-        pairingErrors.push(`${imageFile.name}: unsupported image MIME ${imageFile.type}.`);
+        rejectMatchedImage(imageFile, `Image type ${imageFile.type || "unknown"} is unsupported. Upload a JPEG, PNG, WebP, or HEIC image.`);
         continue;
       }
       // Three sources for the parsed declared fields:
@@ -762,8 +770,9 @@ export const POST = withRequestId(async (req) => {
                 : {}),
             });
           } catch (err) {
-            pairingErrors.push(
-              `${imageFile.name} ↔ ${applicationFile.name}: application parse failed — ${(err as Error).message}`,
+            rejectMatchedImage(
+              imageFile,
+              `Could not read ${applicationFile.name}: ${(err as Error).message}. Check the document and submit again.`,
             );
             continue;
           }
@@ -778,8 +787,9 @@ export const POST = withRequestId(async (req) => {
           .slice(0, 3)
           .map((iss) => iss.path.join(".") + ": " + iss.message)
           .join("; ");
-        pairingErrors.push(
-          `${imageFile.name} ↔ ${applicationFile.name}: parsed application is missing required fields — ${issues}`,
+        rejectMatchedImage(
+          imageFile,
+          `Matched application ${applicationFile.name} has invalid or missing fields (${issues}). Correct the application and submit again.`,
         );
         continue;
       }
@@ -810,12 +820,14 @@ export const POST = withRequestId(async (req) => {
     }
   }
 
+  skippedImages.sort((a, b) => a.upload - b.upload);
   if (items.length === 0) {
     return NextResponse.json(
       {
         error:
           "No valid (image, declared-fields) pairs after manifest parse.",
         pairingErrors,
+        pairing,
       },
       { status: 400 },
     );

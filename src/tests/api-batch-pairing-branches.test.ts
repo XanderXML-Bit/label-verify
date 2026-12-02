@@ -399,10 +399,10 @@ describe("/api/verify/batch — auto-stem pairing (filename-stem match)", () => 
         unpairedApplications: pairing.unpairedApplications.sort(),
         ignored: pairing.ignored.sort(),
         skippedImages: (pairing.skippedImages ?? [])
-          .map(({ upload, applications, ...rest }) => {
+          .map(({ upload, ...skip }) => {
             // Each skipped image keeps its own position in the upload.
-            expect(names[upload]).toBe(rest.image);
-            return applications ? { ...rest, applications: [...applications].sort() } : rest;
+            expect(names[upload]).toBe(skip.image);
+            return skip.reason === "ambiguous" ? { ...skip, applications: [...skip.applications].sort() } : skip;
           })
           .sort(byImage),
       }).toEqual(expectedPairing);

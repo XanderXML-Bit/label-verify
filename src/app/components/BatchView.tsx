@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { VerifyResponse } from "@/lib/types";
+import type { SkippedImage } from "@/lib/batch-pairing";
 import { VerdictChip, QualityChip } from "./StatusChip";
 import { SingleResult } from "./SingleResult";
 import {
@@ -29,12 +30,7 @@ export interface BatchReport {
   submittedImages: number;
   /** True when a pasted manifest chose the images. */
   manifest: boolean;
-  skippedImages: Array<{
-    image: string;
-    upload: number;
-    reason: "ambiguous" | "unmatched";
-    applications?: string[];
-  }>;
+  skippedImages: SkippedImage[];
   pairingErrors: string[];
 }
 
@@ -611,6 +607,10 @@ function SkippedImages({
     return null;
   }
   const noun = (n: number) => (n === 1 ? "image" : "images");
+  const imageErrors = new Set(report.skippedImages
+    .filter((x) => x.reason === "matched-invalid")
+    .map((x) => `${x.image}: ${x.detail}`));
+  const otherErrors = report.pairingErrors.filter((error) => !imageErrors.has(error));
   return (
     <div
       role="region"
@@ -626,18 +626,20 @@ function SkippedImages({
           {report.skippedImages.map((x) => (
             <li key={`${x.upload}:${x.image}`}>
               <span className="font-mono text-xs">{x.image}</span>
-              {x.reason === "ambiguous"
-                ? `: more than one application document matches (${x.applications?.join(", ")}). Rename the files so one document matches this image.`
-                : report.manifest
-                  ? ": no manifest row names this image."
-                  : ": no application document matches this filename."}
+              {x.reason === "matched-invalid"
+                ? `: ${x.detail}`
+                : x.reason === "ambiguous"
+                  ? `: more than one application document matches (${x.applications.join(", ")}). Rename the files so one document matches this image.`
+                  : report.manifest
+                    ? ": no manifest row names this image."
+                    : ": no application document matches this filename."}
             </li>
           ))}
         </ul>
       )}
-      {report.pairingErrors.length > 0 && (
+      {otherErrors.length > 0 && (
         <ul className="mt-2 list-disc space-y-1 pl-5">
-          {report.pairingErrors.map((e) => (
+          {otherErrors.map((e) => (
             <li key={e}>{e}</li>
           ))}
         </ul>

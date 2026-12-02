@@ -57,6 +57,7 @@ async function post(files: File[], manifest = "") {
   );
   const body = (await response.json()) as {
     error?: string;
+    count?: number;
     pairing?: PairingSummary;
     results?: Array<{ filename: string; upload?: number; status: string }>;
   };
@@ -208,5 +209,55 @@ describe("skipped-image reporting without a manifest", () => {
     expect(body.error).toContain("fern-back.png matches fern-front.json, fern-app.json");
     expect(body.error).toContain("fern-side.png matches fern-front.json, fern-app.json");
     expect(verifyLabelMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("matched images rejected before verification", () => {
+  it.each(["pasted", "automatic"] as const)("reports distinct outcomes and accepts a corrected %s declaration", async (mode) => {
+    const pasted = mode === "pasted";
+    const submit = (brand: string) => post([
+      json("ochre.json", declared("Ochre")),
+      image("clay.png", 10),
+      image("stray.png", 11),
+      image("ochre.png", 4),
+      ...(pasted ? [] : [
+        json("clay.json", declared(brand)),
+        json("fern-front.json", declared("Fern")),
+        image("fern-back.png", 8),
+        json("fern-app.json", declared("Other")),
+      ]),
+    ], pasted ? JSON.stringify([
+      { filename: "ochre.png", ...declared("Ochre") },
+      { filename: "CLAY.webp", ...declared(brand) },
+    ]) : "");
+    const otherSkips = [
+      { image: "stray.png", upload: 2, reason: "unmatched" },
+      ...(pasted ? [] : [{
+        image: "fern-back.png", upload: 6, reason: "ambiguous", applications: ["fern-front.json", "fern-app.json"],
+      }]),
+    ];
+    const submitted = pasted ? 3 : 4;
+    const first = await submit("");
+    expect(first.status).toBe(200);
+    expect(first.body.count).toBe(1);
+    expect(first.body.pairing?.submittedImages).toBe(submitted);
+    expect(first.body.results?.map((row) => row.upload)).toEqual([3]);
+    expect(calls()).toEqual([[4, "Ochre"]]);
+    expect(first.body.pairing?.skippedImages).toEqual([
+      {
+        image: "clay.png", upload: 1, reason: "matched-invalid",
+        detail: expect.stringMatching(pasted ? /CLAY\.webp.*declared fields invalid.*brand/i : /clay\.json.*brand_name/i),
+      },
+      ...otherSkips,
+    ]);
+
+    verifyLabelMock.mockClear();
+    const retry = await submit("Clay");
+    expect(retry.status).toBe(200);
+    expect(retry.body.count).toBe(2);
+    expect(retry.body.pairing?.submittedImages).toBe(submitted);
+    expect(retry.body.results?.map((row) => row.upload).sort()).toEqual([1, 3]);
+    expect(retry.body.pairing?.skippedImages).toEqual(otherSkips);
+    expect(calls().sort((a, b) => a[0] - b[0])).toEqual([[4, "Ochre"], [10, "Clay"]]);
   });
 });

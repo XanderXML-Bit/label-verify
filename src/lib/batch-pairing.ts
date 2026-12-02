@@ -243,15 +243,15 @@ export function competingApplications(image: File, applications: File[]): File[]
 }
 
 /** An uploaded image that did not reach the verifier. */
-export interface SkippedImage {
+export type SkippedImage = {
   image: string;
   /** Position of the file among the request's file parts. */
   upload: number;
-  /** `ambiguous`: several application documents match. `unmatched`: none do. */
-  reason: "ambiguous" | "unmatched";
-  /** Competing application documents, set when `reason` is `ambiguous`. */
-  applications?: string[];
-}
+} & (
+  | { reason: "unmatched" }
+  | { reason: "ambiguous"; applications: string[] }
+  | { reason: "matched-invalid"; detail: string }
+);
 
 export interface PairingSummary {
   mode:
@@ -282,7 +282,7 @@ export interface PairingSummary {
   broadcast?: boolean;
   /** Number of image files in the upload, paired or not. */
   submittedImages?: number;
-  /** Images that did not reach the verifier, with the reason for each. */
+  /** Images that did not reach the verifier, with upload positions and reasons. */
   skippedImages?: SkippedImage[];
 }
 
