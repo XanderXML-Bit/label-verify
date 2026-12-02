@@ -1,11 +1,8 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DeclaredFields } from "@/lib/types";
-import type {
-  ApplicationConfidence,
-  ApplicationParserSource,
-} from "@/lib/application/types";
+import type { ApplicationParserSource } from "@/lib/application/types";
 import { OFFLINE_UPLOAD_BLOCKED, isOfflineDemoPage } from "@/lib/demo-copy";
 
 // ─── ApplicationUpload ──────────────────────────────────────────────────────
@@ -21,28 +18,6 @@ import { OFFLINE_UPLOAD_BLOCKED, isOfflineDemoPage } from "@/lib/demo-copy";
 // (`src/lib/application/types.ts`) so a `pdf-vision-fallback` response
 // from the new PDF→vision auto-fallback path (2026-05-12) is typed
 // correctly here without local-shape drift.
-
-export interface ApplicationParsePayload {
-  readonly fields: Partial<DeclaredFields>;
-  readonly source: ApplicationParserSource;
-  readonly warnings: readonly string[];
-  readonly confidence: ApplicationConfidence;
-  readonly filename: string;
-}
-
-interface Props {
-  readonly onParsed: (payload: ApplicationParsePayload) => void;
-  readonly disabled?: boolean;
-  /**
-   * Optional filename of the image being verified. When set, the
-   * parser uses it to pick the matching row out of a multi-row
-   * manifest (filename-keyed JSON object, `filename`-column CSV) so
-   * a user who uploads a roster manifest alongside one image gets
-   * the correct row's fields rather than the whole manifest flattened
-   * into a single garbage record.
-   */
-  readonly imageFilename?: string;
-}
 
 // HEIC/HEIF intentionally excluded — sharp builds shipped with Vercel
 // don't include libheif and reject them with a confusing decode error.
@@ -65,27 +40,36 @@ const SOURCE_LABEL: Record<ApplicationParserSource, string> = {
   "image-vision": "image (AI extraction)",
 };
 
-export function ApplicationUpload({ onParsed, disabled, imageFilename }: Props) {
-  const inputId = useId();
-  const inputRef = useRef<HTMLInputElement | null>(null);
+export function useApplicationUpload(onFields: (fields?: Partial<DeclaredFields>) => void) {
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
   const [status, setStatus] = useState<
     | { kind: "idle" }
-    | { kind: "parsing"; filename: string }
+    | { kind: "parsing"; filename: string; source: "picker" | "drop" }
     | {
         kind: "done";
         source: ApplicationParserSource;
         filename: string;
         warnings: string[];
       }
-    | { kind: "error"; message: string }
+    | { kind: "error"; filename: string; message: string }
   >({ kind: "idle" });
 
-  async function handleFile(file: File): Promise<void> {
+  function clear() {
+    active.current?.abort();
+    setStatus({ kind: "idle" });
+    onFields(undefined);
+  }
+
+  async function parse(file: File, imageFilename: string | undefined, source: "picker" | "drop") {
+    clear();
+    const request = new AbortController();
+    active.current = request;
     // Offline demo: never send the document. The page normally cannot
     // reach this component in that mode (handleFiles stops first); this
     // keeps the component safe on its own.
     if (isOfflineDemoPage()) {
-      setStatus({ kind: "error", message: OFFLINE_UPLOAD_BLOCKED });
+      setStatus({ kind: "error", filename: file.name, message: OFFLINE_UPLOAD_BLOCKED });
       return;
     }
     const lowerName = file.name.toLowerCase();
@@ -95,12 +79,13 @@ export function ApplicationUpload({ onParsed, disabled, imageFilename }: Props) 
     ) {
       setStatus({
         kind: "error",
+        filename: file.name,
         message:
           "HEIC/HEIF images aren't supported by the server-side image library. Re-export the photo as JPEG or PNG (on iPhone: Settings → Camera → Formats → Most Compatible).",
       });
       return;
     }
-    setStatus({ kind: "parsing", filename: file.name });
+    setStatus({ kind: "parsing", filename: file.name, source });
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -112,57 +97,60 @@ export function ApplicationUpload({ onParsed, disabled, imageFilename }: Props) 
       const resp = await fetch("/api/application/parse", {
         method: "POST",
         body: fd,
+        signal: request.signal,
       });
       if (!resp.ok) {
-        const body = (await resp.json().catch(() => ({}))) as {
-          error?: string;
-          code?: string;
-        };
+        const body = (await resp.json().catch(() => null)) as { error?: string } | null;
+        if (request.signal.aborted) return;
         setStatus({
           kind: "error",
-          message: body.error ?? `HTTP ${resp.status}`,
+          filename: file.name,
+          message: body?.error || `HTTP ${resp.status}. Choose another file or enter the fields manually.`,
         });
         return;
       }
       const data = (await resp.json()) as {
-        fields: Partial<DeclaredFields>;
+        fields?: Partial<DeclaredFields>;
         source: ApplicationParserSource;
-        warnings: string[];
-        confidence: ApplicationConfidence;
+        warnings?: string[];
       };
+      if (request.signal.aborted) return;
+      if (!data.fields) throw new Error("The parser returned no fields. Choose another application file.");
       setStatus({
         kind: "done",
         source: data.source,
         filename: file.name,
-        warnings: data.warnings,
+        warnings: data.warnings ?? [],
       });
-      onParsed({
-        fields: data.fields,
-        source: data.source,
-        warnings: data.warnings,
-        confidence: data.confidence,
-        filename: file.name,
-      });
+      onFields(data.fields);
     } catch (err) {
+      if (request.signal.aborted) return;
       setStatus({
         kind: "error",
+        filename: file.name,
         message: (err as Error).message,
       });
     }
   }
 
+  return { status, parse, clear };
+}
+
+interface Props {
+  readonly upload: ReturnType<typeof useApplicationUpload>;
+  readonly imageFilename?: string;
+}
+
+export function ApplicationUpload({ upload, imageFilename }: Props) {
+  const inputId = useId();
+  const { status } = upload;
   function onChange(e: React.ChangeEvent<HTMLInputElement>): void {
     const file = e.target.files?.[0];
     if (file) {
       // Allow re-uploading the same file by clearing the input.
-      void handleFile(file);
+      void upload.parse(file, imageFilename, "picker");
       e.target.value = "";
     }
-  }
-
-  function reset(): void {
-    setStatus({ kind: "idle" });
-    if (inputRef.current) inputRef.current.value = "";
   }
 
   return (
@@ -187,10 +175,9 @@ export function ApplicationUpload({ onParsed, disabled, imageFilename }: Props) 
           </label>
           <input
             id={inputId}
-            ref={inputRef}
             type="file"
             accept={ACCEPT_HINT}
-            disabled={disabled || status.kind === "parsing"}
+            disabled={status.kind === "parsing" && status.source === "picker"}
             onChange={onChange}
             className="sr-only"
           />
@@ -225,7 +212,7 @@ export function ApplicationUpload({ onParsed, disabled, imageFilename }: Props) 
           )}
           <button
             type="button"
-            onClick={reset}
+            onClick={upload.clear}
             className="mt-2 text-xs underline text-emerald-700 dark:text-emerald-300"
           >
             Clear
@@ -236,14 +223,14 @@ export function ApplicationUpload({ onParsed, disabled, imageFilename }: Props) 
       {status.kind === "error" && (
         <div
           className="mt-3 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-700 dark:bg-red-950/60 dark:text-red-200"
-          role="alert"
-          aria-live="assertive"
         >
           <p className="font-medium">Application parse failed</p>
-          <p className="mt-0.5">{status.message}</p>
+          <p role="alert" className="mt-0.5">
+            Could not parse <span className="font-mono">{status.filename}</span>. {status.message}
+          </p>
           <button
             type="button"
-            onClick={reset}
+            onClick={upload.clear}
             className="mt-2 text-xs underline"
           >
             Try a different file
