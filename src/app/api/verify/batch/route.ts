@@ -493,6 +493,9 @@ export const POST = withRequestId(async (req) => {
         !consumedImagesInManifestPath.has(f),
     );
     const pairResult = pairByFilenameStem(filesForStemPath);
+    // Keep filename conflicts in the preview. Only unmatched names qualify for fallback.
+    const { ambiguousImages } = pairResult;
+    pairResult.unpairedImages = pairResult.unpairedImages.filter((img) => !ambiguousImages.has(img));
     // Splice manifest pairs back into the result.
     for (const p of inlineManifestPairs) {
       pairResult.paired.push({
@@ -684,6 +687,7 @@ export const POST = withRequestId(async (req) => {
       }
     }
 
+    for (const img of ambiguousImages) pairResult.unpairedImages.push(img);
     pairing = summarize(pairResult, pairingMode);
     if (broadcastFired) {
       pairing.broadcast = true;

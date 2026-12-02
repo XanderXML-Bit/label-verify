@@ -21,6 +21,8 @@
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { VerifyResponse } from "@/lib/types";
+import type { PairingSummary } from "@/lib/batch-pairing";
+import { byImage, expectedPairing, filenames, uploadOrders } from "./fixtures/filename-collisions";
 
 // Hoisted verifyLabel mock. The batch route dynamically imports
 // "@/lib/verify" inside verifyLabelInline(), so we mock the module
@@ -370,6 +372,53 @@ describe("/api/verify/batch — inline-manifest CSV detection (auto-inline)", ()
 });
 
 describe("/api/verify/batch — auto-stem pairing (filename-stem match)", () => {
+  async function preview(names: string[], status = 200): Promise<PairingSummary> {
+    vi.stubEnv("GOOGLE_API_KEY", undefined);
+    try {
+      const form = new FormData();
+      for (const name of names) {
+        if (name.endsWith(".jpg")) form.append("image", jpegFile(name));
+        else if (name.endsWith(".png")) form.append("image", new File([], name, { type: "image/png" }));
+        else form.append("application", new File([SINGLE_PRODUCT_JSON], name));
+      }
+      const response = await POST(makeReq(form));
+      expect(response.status).toBe(status);
+      return (await response.json()).pairing;
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it.each(uploadOrders)(
+    "shows only unambiguous filename pairs in the preview in $order order", async ({ names }) => {
+      const pairing = await preview(names);
+      expect({
+        ...pairing,
+        pairs: pairing.pairs.sort(byImage),
+        unpairedImages: pairing.unpairedImages.sort(),
+        unpairedApplications: pairing.unpairedApplications.sort(),
+        ignored: pairing.ignored.sort(),
+      }).toEqual(expectedPairing);
+      expect(verifyLabelMock).toHaveBeenCalledTimes(expectedPairing.pairedCount);
+    },
+  );
+
+  it("does not broadcast an unused document to faces with competing filename matches", async () => {
+    const pairing = await preview(filenames.filter((name) => name.startsWith("split-")));
+    expect(pairing.mode).toBe("auto-stem");
+    expect(pairing.pairs).toEqual(expectedPairing.pairs.filter((row) => row.image === "split-front.jpg"));
+    expect(pairing.unpairedImages.sort()).toEqual(["split-back.jpg", "split-side.jpg"]);
+    expect(pairing.unpairedApplications).toEqual(["split-form.json"]);
+  });
+
+  it("returns competing documents in the no-pairs preview without starting verification", async () => {
+    const pairing = await preview(["twin-app.txt", "twin-app.jpg", "twin-app.json"], 400);
+    expect(pairing.pairs).toEqual([]);
+    expect(pairing.unpairedImages).toEqual(["twin-app.jpg"]);
+    expect(pairing.unpairedApplications.sort()).toEqual(["twin-app.json", "twin-app.txt"]);
+    expect(verifyLabelMock).not.toHaveBeenCalled();
+  });
+
   it("image + same-stem single-product JSON pairs to mode='auto-stem'", async () => {
     const fd = new FormData();
     fd.append("image", jpegFile("acme-vodka.jpg"));

@@ -11,9 +11,8 @@
 //
 // Pairing rule: case- and extension-insensitive filename stem match.
 // `123456-front.jpg` pairs with `123456-front.pdf` if stems match.
-// One application file per image; one image per application file. If
-// stems don't line up, the route surfaces a clear pairing preview and
-// the operator fixes the upload before any vision call fires.
+// Each image needs one unique application at its strongest matching stem.
+// Several images can share that application.
 
 const IMAGE_MIME = new Set([
   "image/jpeg",
@@ -157,7 +156,7 @@ export interface PairingResult {
  * explicit `123456-front.pdf` next to `123456-back.pdf` won't get
  * collapsed onto a single PDF by accident.
  */
-export function pairByFilenameStem(files: File[]): PairingResult {
+export function pairByFilenameStem(files: File[]): PairingResult & { ambiguousImages: Set<File> } {
   const images: File[] = [];
   const applications: File[] = [];
   const ignored: File[] = [];
@@ -170,27 +169,27 @@ export function pairByFilenameStem(files: File[]): PairingResult {
   }
 
   const paired: PairingHit[] = [];
-  const appsByStrict = new Map<string, File>();
-  const appsByRelaxed = new Map<string, File>();
+  // A null entry means multiple documents match. Only a missing entry permits fallback.
+  const appsByStrict = new Map<string, File | null>();
+  const appsByRelaxed = new Map<string, File | null>();
+  function indexApp(index: Map<string, File | null>, key: string, app: File) {
+    index.set(key, index.has(key) ? null : app);
+  }
   for (const app of applications) {
-    appsByStrict.set(stem(app.name), app);
-    // The relaxed map strips BOTH face tags AND app-side tags so an
-    // application named `123-app.pdf` (image side `123-front.jpg`)
-    // pairs cleanly. `appsByStrict` keeps the full stem so
-    // `123-app.pdf` can still match `123-app-back.jpg` in the strict pass.
-    appsByRelaxed.set(
-      stem(app.name, { stripFaceTag: true, stripAppTag: true }),
-      app,
-    );
+    indexApp(appsByStrict, stem(app.name), app);
+    indexApp(appsByRelaxed, stem(app.name, { stripFaceTag: true, stripAppTag: true }), app);
   }
   const usedApps = new Set<File>();
+  const ambiguousImages = new Set<File>();
 
   // Pass 1: strict.
   const unpairedAfterStrict: File[] = [];
   for (const img of images) {
     const s = stem(img.name);
     const hit = appsByStrict.get(s);
-    if (hit && !usedApps.has(hit)) {
+    if (hit === null) {
+      ambiguousImages.add(img);
+    } else if (hit) {
       paired.push({
         imageFile: img,
         applicationFile: hit,
@@ -206,7 +205,7 @@ export function pairByFilenameStem(files: File[]): PairingResult {
   // Pass 2: relaxed (face-tag stripped). Each remaining image asks the
   // relaxed map; an application can serve multiple images of the same
   // bottle face-stripped stem.
-  const unpairedImages: File[] = [];
+  const unpairedImages: File[] = [...ambiguousImages];
   for (const img of unpairedAfterStrict) {
     const s = stem(img.name, { stripFaceTag: true });
     const hit = appsByRelaxed.get(s);
@@ -220,11 +219,12 @@ export function pairByFilenameStem(files: File[]): PairingResult {
       usedApps.add(hit);
     } else {
       unpairedImages.push(img);
+      if (hit === null) ambiguousImages.add(img);
     }
   }
 
   const unpairedApplications = applications.filter((a) => !usedApps.has(a));
-  return { paired, unpairedImages, unpairedApplications, ignored };
+  return { paired, unpairedImages, unpairedApplications, ignored, ambiguousImages };
 }
 
 export interface PairingSummary {
