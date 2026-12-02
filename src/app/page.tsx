@@ -855,6 +855,11 @@ export default function Home() {
           ? e.country_of_origin.value
           : undefined,
     };
+    // The label reading replaces any manifest. Abort a pending parse and
+    // drop the old document status first, so a late reply cannot
+    // overwrite these fields and the upload panel cannot name a stale
+    // source. clear() empties the prefill; the next line refills it.
+    application.clear();
     setAppPrefill(fields);
     setStage({
       kind: "single-pending",
