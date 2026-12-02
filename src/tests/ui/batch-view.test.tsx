@@ -2,6 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { BatchView, type BatchRow } from "@/app/components/BatchView";
 
+// The detail view's own rendering is covered elsewhere. This stub exposes
+// only the preview URL the batch view passes in.
+vi.mock("@/app/components/SingleResult", () => ({
+  SingleResult: ({ imagePreviewUrl }: { imagePreviewUrl: string }) => (
+    // eslint-disable-next-line @next/next/no-img-element -- test stub
+    <img alt="Submitted label preview" src={imagePreviewUrl} />
+  ),
+}));
+
 // Minimal EventSource stub. Tests don't dispatch events — we just need
 // the constructor not to throw when BatchView mounts.
 class MockEventSource {
@@ -180,5 +189,99 @@ describe("BatchView", () => {
     expect(
       container.querySelectorAll('img[alt^="Thumbnail of"]'),
     ).toHaveLength(0);
+  });
+
+  const done = (index: number, upload: number): BatchRow => ({
+    index,
+    filename: "bottle.png",
+    upload,
+    status: "done",
+    result: {
+      verdict: "pass",
+      imageQuality: "good",
+      fields: {} as never,
+      governmentWarning: {} as never,
+      extracted: {} as never,
+      timings: { preprocess: 1, ocr: null, vision: 1, matching: 1, total: 3 },
+      modelId: `row-${index}`,
+      modelVersion: "1",
+      modeUsed: "default",
+      requiresHumanReview: false,
+      reviewReasons: [],
+    },
+  });
+
+  it("shows each same-name upload's own image in the table and the detail", () => {
+    const byUpload = ["blob:http://localhost/red", undefined, "blob:http://localhost/blue"];
+    render(
+      <BatchView
+        batchId="b1"
+        rows={[done(0, 0), done(1, 2)]}
+        onDone={() => undefined}
+        imagePreviewByFilename={{ "bottle.png": "blob:http://localhost/blue" }}
+        imagePreviewByUpload={byUpload}
+      />,
+    );
+    const thumbs = screen
+      .getAllByRole("img")
+      .filter((el) => (el as HTMLImageElement).alt === "Thumbnail of bottle.png")
+      .map((el) => (el as HTMLImageElement).src);
+    expect(thumbs).toEqual(["blob:http://localhost/red", "blob:http://localhost/blue"]);
+    // Each row has a thumbnail button and an Open button with one name.
+    const opens = screen.getAllByRole("button", { name: "Open details for bottle.png" });
+    expect(opens).toHaveLength(4);
+    for (const [button, expected] of [
+      [opens[1]!, "blob:http://localhost/red"],
+      [opens[2]!, "blob:http://localhost/blue"],
+    ] as const) {
+      fireEvent.click(button);
+      expect((screen.getByAltText("Submitted label preview") as HTMLImageElement).src).toBe(expected);
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    }
+  });
+
+  it("names skipped images and states submitted and verified counts", () => {
+    render(
+      <BatchView
+        batchId="b1"
+        rows={[done(0, 0)]}
+        onDone={() => undefined}
+        report={{
+          submittedImages: 2,
+          manifest: false,
+          pairingErrors: [],
+          skippedImages: [
+            {
+              image: "fern-back.png",
+              upload: 1,
+              reason: "ambiguous",
+              applications: ["fern-front.json", "fern-app.json"],
+            },
+          ],
+        }}
+      />,
+    );
+    const notice = screen.getByRole("region", { name: "Images not verified" });
+    expect(notice).toHaveTextContent("2 images submitted · 1 sent to the verifier · 1 not verified");
+    expect(notice).toHaveTextContent("fern-back.png: more than one application document matches (fern-front.json, fern-app.json)");
+  });
+
+  it("omits the notice when every submitted image reached the verifier", () => {
+    render(
+      <BatchView
+        batchId="b1"
+        rows={[done(0, 0)]}
+        onDone={() => undefined}
+        report={{ submittedImages: 1, manifest: false, pairingErrors: [], skippedImages: [] }}
+      />,
+    );
+    expect(screen.queryByRole("region", { name: "Images not verified" })).toBeNull();
+  });
+
+  it("names the progress bar and keeps visible download labels as accessible names", () => {
+    render(<BatchView batchId="b1" rows={[done(0, 0)]} onDone={() => undefined} />);
+    expect(screen.getByRole("progressbar", { name: "Batch progress" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download JSON" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download CSV" })).toBeInTheDocument();
   });
 });

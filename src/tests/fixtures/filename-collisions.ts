@@ -26,6 +26,13 @@ export const expectedPairing = {
   unpairedImages: ["missing.jpg", "split-back.jpg", "split-side.jpg", "twin-app.jpg"],
   unpairedApplications: ["loose-app.json", "pin-app-form.json", "split-form.json", "twin-app-form.json", "twin-app.json", "twin-app.txt"],
   ignored: ["missing.zip"],
+  submittedImages: 9,
+  skippedImages: [
+    { image: "missing.jpg", reason: "unmatched" },
+    { image: "split-back.jpg", reason: "ambiguous", applications: ["split-form.json", "split-front.json"] },
+    { image: "split-side.jpg", reason: "ambiguous", applications: ["split-form.json", "split-front.json"] },
+    { image: "twin-app.jpg", reason: "ambiguous", applications: ["twin-app.json", "twin-app.txt"] },
+  ],
 };
 
 // Compare row membership without assigning a display order to the API.

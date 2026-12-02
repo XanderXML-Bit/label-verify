@@ -398,6 +398,13 @@ describe("/api/verify/batch — auto-stem pairing (filename-stem match)", () => 
         unpairedImages: pairing.unpairedImages.sort(),
         unpairedApplications: pairing.unpairedApplications.sort(),
         ignored: pairing.ignored.sort(),
+        skippedImages: (pairing.skippedImages ?? [])
+          .map(({ upload, applications, ...rest }) => {
+            // Each skipped image keeps its own position in the upload.
+            expect(names[upload]).toBe(rest.image);
+            return applications ? { ...rest, applications: [...applications].sort() } : rest;
+          })
+          .sort(byImage),
       }).toEqual(expectedPairing);
       expect(verifyLabelMock).toHaveBeenCalledTimes(expectedPairing.pairedCount);
     },

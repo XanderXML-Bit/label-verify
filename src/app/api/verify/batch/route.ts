@@ -21,6 +21,7 @@ import {
 } from "@/lib/application/detect-manifest";
 import {
   classifyFile,
+  competingApplications,
   stem as pairingStem,
 } from "@/lib/batch-pairing";
 import {
@@ -194,6 +195,14 @@ export const POST = withRequestId(async (req) => {
   const hasManifest = typeof manifestEntry === "string" && manifestEntry.trim().length > 0;
 
   const items: Omit<BatchItem, "status">[] = [];
+  // Position of each uploaded file among the form's file parts. The client
+  // appends files in the same order, so rows can find their own preview even
+  // when two uploads share a filename.
+  const uploadIndex = new Map<File, number>();
+  for (const [, value] of form.entries()) {
+    if (value instanceof File) uploadIndex.set(value, uploadIndex.size);
+  }
+  const itemUploads: number[] = [];
   const pairingErrors: string[] = [];
   // Non-fatal pairing notes — surfaces things like "scanned PDF was
   // parsed via vision OCR fallback at low confidence; verify the
@@ -239,9 +248,13 @@ export const POST = withRequestId(async (req) => {
       );
     }
 
+    // Application documents can stay staged beside the images. Index only
+    // images so a document cannot collide with an image stem.
     const imageFiles: File[] = [];
     for (const [key, value] of form.entries()) {
-      if (key !== "manifest" && value instanceof File) imageFiles.push(value);
+      if (key !== "manifest" && value instanceof File && classifyFile(value) === "image") {
+        imageFiles.push(value);
+      }
     }
     if (imageFiles.length === 0) {
       return NextResponse.json(
@@ -289,6 +302,7 @@ export const POST = withRequestId(async (req) => {
         continue;
       }
       const buf = await readFileBytes(file);
+      itemUploads.push(uploadIndex.get(file) ?? -1);
       items.push({
         index: items.length,
         filename,
@@ -298,14 +312,22 @@ export const POST = withRequestId(async (req) => {
       });
       pairs.push({ image: file.name, application: "manifest", stem: pairingStem(filename) });
     }
+    const namedImages = new Set(pairs.map((p) => p.image));
+    const unnamedImages = imageFiles.filter((f) => !namedImages.has(f.name));
     pairing = {
       mode: "manifest",
       totalItems: items.length,
       pairedCount: items.length,
       pairs,
-      unpairedImages: [],
+      unpairedImages: unnamedImages.map((f) => f.name),
       unpairedApplications: [],
       ignored: [],
+      submittedImages: imageFiles.length,
+      skippedImages: unnamedImages.map((f) => ({
+        image: f.name,
+        upload: uploadIndex.get(f) ?? -1,
+        reason: "unmatched" as const,
+      })),
     };
   } else {
     // ─── Path 2: auto-pair by filename stem ──────────────────────────────
@@ -627,6 +649,20 @@ export const POST = withRequestId(async (req) => {
 
     for (const img of ambiguousImages) pairResult.unpairedImages.push(img);
     pairing = summarize(pairResult, pairingMode);
+    const stemPathApps = filesForStemPath.filter((f) => classifyFile(f) === "application");
+    pairing.submittedImages = candidateImages.length;
+    pairing.skippedImages = pairResult.unpairedImages.map((img) => {
+      const upload = uploadIndex.get(img) ?? -1;
+      if (!ambiguousImages.has(img)) {
+        return { image: img.name, upload, reason: "unmatched" as const };
+      }
+      return {
+        image: img.name,
+        upload,
+        reason: "ambiguous" as const,
+        applications: competingApplications(img, stemPathApps).map((a) => a.name),
+      };
+    });
     if (broadcastFired) {
       pairing.broadcast = true;
     }
@@ -640,6 +676,19 @@ export const POST = withRequestId(async (req) => {
       }
     }
 
+    const conflicts = (pairing.skippedImages ?? []).filter((x) => x.reason === "ambiguous");
+    if (pairResult.paired.length === 0 && conflicts.length > 0) {
+      const named = conflicts
+        .map((x) => `${x.image} matches ${x.applications?.join(", ")}`)
+        .join("; ");
+      return NextResponse.json(
+        {
+          error: `No image was verified. Each image needs exactly one matching application document. ${named}. Rename the files so each image matches one document, then submit again.`,
+          pairing,
+        },
+        { status: 400 },
+      );
+    }
     if (pairResult.paired.length === 0) {
       return NextResponse.json(
         {
@@ -748,6 +797,7 @@ export const POST = withRequestId(async (req) => {
         );
       }
       const buf = await readFileBytes(imageFile);
+      itemUploads.push(uploadIndex.get(imageFile) ?? -1);
       items.push({
         index: items.length,
         filename: imageFile.name,
@@ -876,6 +926,7 @@ export const POST = withRequestId(async (req) => {
       return {
         index: item.index,
         filename: item.filename,
+        upload: itemUploads[item.index],
         status: "done" as const,
         result: item.result,
       };
@@ -883,6 +934,7 @@ export const POST = withRequestId(async (req) => {
     return {
       index: item.index,
       filename: item.filename,
+      upload: itemUploads[item.index],
       status: "error" as const,
       error: item.error ?? "Verification failed",
     };

@@ -9,7 +9,7 @@ import { SingleResult } from "./components/SingleResult";
 import { ExtractionOnlyResult } from "./components/ExtractionOnlyResult";
 import { VerifyProgress } from "./components/VerifyProgress";
 import { ApiStatusBanner } from "./components/ApiStatusBanner";
-import { BatchView, type BatchRow } from "./components/BatchView";
+import { BatchView, type BatchReport, type BatchRow } from "./components/BatchView";
 import { BatchProgress, type BatchPhase } from "./components/BatchProgress";
 import { SampleAffordance } from "./components/SampleAffordance";
 // Wave-35 Track 1 #6 (audit cleanup): deleted the `ReviewQueuePanel`
@@ -177,7 +177,7 @@ type Stage =
        *  didn't silently throw their other files on the floor. */
       ignored: readonly string[];
     }
-  | { kind: "batch-running"; batchId: string; rows: BatchRow[] };
+  | { kind: "batch-running"; batchId: string; rows: BatchRow[]; report?: BatchReport };
 
 export default function Home() {
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
@@ -691,14 +691,15 @@ export default function Home() {
   const batchXhrRef = useRef<XMLHttpRequest | null>(null);
 
   const [batchSubmitting, setBatchSubmitting] = useState(false);
-  // filename → blob: URL map built at submit time so the BatchView
-  // can show a thumbnail per row and the drilldown panel can render
-  // the actual image the operator uploaded. State is cleared (and
-  // each URL revoked) when the user leaves the batch-running stage
-  // via reset() — see revokeIfPreview-equivalent below.
-  const [batchPreviewByFilename, setBatchPreviewByFilename] = useState<
-    Record<string, string>
-  >({});
+  // blob: URLs built at submit time so the BatchView can show a
+  // thumbnail per row and the drilldown panel can render the image the
+  // operator uploaded. `byUpload` follows the order of the uploaded file
+  // parts, which the server echoes on each row. `byFilename` holds only
+  // names that are unique in the upload. Each URL is revoked in reset().
+  const [batchPreviews, setBatchPreviews] = useState<{
+    byUpload: Array<string | undefined>;
+    byFilename: Record<string, string>;
+  }>({ byUpload: [], byFilename: {} });
   // Determinate-progress state for the batch flow. The bar accounts
   // for the three observable phases (upload, server-side pairing
   // through the four-stage pipeline, per-row verification) and uses
@@ -754,20 +755,29 @@ export default function Home() {
     // files (jpg/png/webp/heic) get a preview URL; application files
     // (json/csv/pdf/etc.) are skipped. Each URL is revoked when the
     // user leaves the batch-running stage via reset().
-    const previewMap: Record<string, string> = {};
+    const byUpload: Array<string | undefined> = [];
+    const byFilename: Record<string, string> = {};
+    const repeatedNames = new Set<string>();
     const imageRe = /\.(jpe?g|png|webp|heic|heif)$/i;
     for (const f of stage.files) {
+      let url: string | undefined;
       if (imageRe.test(f.name)) {
         try {
-          previewMap[f.name] = URL.createObjectURL(f);
+          url = URL.createObjectURL(f);
         } catch {
           // Defensive: createObjectURL on a freshly-uploaded File
           // shouldn't throw in any supported browser, but if it does
           // we just fall back to the placeholder thumbnail.
         }
       }
+      byUpload.push(url);
+      if (!url) continue;
+      if (f.name in byFilename) repeatedNames.add(f.name);
+      byFilename[f.name] = url;
     }
-    setBatchPreviewByFilename(previewMap);
+    // A repeated name cannot identify one upload, so only `byUpload` serves it.
+    for (const name of repeatedNames) delete byFilename[name];
+    setBatchPreviews({ byUpload, byFilename });
     const fd = new FormData();
     fd.append("manifest", manifest);
     for (const f of stage.files) fd.append(f.name, f);
@@ -781,6 +791,11 @@ export default function Home() {
         batchId: string;
         count: number;
         pairingErrors?: string[];
+        pairing?: {
+          mode?: string;
+          submittedImages?: number;
+          skippedImages?: BatchReport["skippedImages"];
+        };
         inline?: boolean;
         /** Server-side worker concurrency for this batch (wave-34).
          *  Surfaced so the progress copy matches reality — used to be
@@ -796,6 +811,7 @@ export default function Home() {
         results?: Array<{
           index: number;
           filename: string;
+          upload?: number;
           status: "done" | "error";
           result?: VerifyResponse;
           error?: string;
@@ -849,16 +865,27 @@ export default function Home() {
             ? {
                 index: r.index,
                 filename: r.filename,
+                upload: r.upload,
                 status: "done" as const,
                 result: r.result,
               }
             : {
                 index: r.index,
                 filename: r.filename,
+                upload: r.upload,
                 status: "error" as const,
                 error: r.error ?? "Verification failed",
               },
         );
+        const report: BatchReport | undefined =
+          body.pairing?.submittedImages !== undefined
+            ? {
+                submittedImages: body.pairing.submittedImages,
+                manifest: body.pairing.mode === "manifest",
+                skippedImages: body.pairing.skippedImages ?? [],
+                pairingErrors: body.pairingErrors ?? [],
+              }
+            : undefined;
         // Surface a completion toast (wave-34 audit #8). The previous
         // `onDone={() => undefined}` threw away the server's summary —
         // reviewers got no signal that a 47-image batch was actually
@@ -872,7 +899,7 @@ export default function Home() {
           const errored = rows.filter((r) => r.status === "error").length;
           setBatchCompletionToast({ passed, failed, review, errored });
         }
-        setStage({ kind: "batch-running", batchId: body.batchId, rows });
+        setStage({ kind: "batch-running", batchId: body.batchId, rows, report });
       } else {
         // Legacy SSE path (back-compat for local single-process dev).
         const rows: BatchRow[] = Array.from({ length: body.count }, (_, i) => ({
@@ -998,14 +1025,15 @@ export default function Home() {
     // Revoke batch preview blob: URLs so the browser can free the
     // underlying image memory. Each was created in submitBatch and
     // held only while the batch view was on screen.
-    for (const url of Object.values(batchPreviewByFilename)) {
+    for (const url of batchPreviews.byUpload) {
+      if (!url) continue;
       try {
         URL.revokeObjectURL(url);
       } catch {
         // ignore
       }
     }
-    setBatchPreviewByFilename({});
+    setBatchPreviews({ byUpload: [], byFilename: {} });
     setBatchCompletionToast(null);
     setStage({ kind: "idle" });
     setAppPrefill(null);
@@ -1625,7 +1653,7 @@ export default function Home() {
                   type="button"
                   onClick={() => setBatchCompletionToast(null)}
                   aria-label="Dismiss completion toast"
-                  className="ml-auto rounded px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+                  className="ml-auto inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded px-3 py-1 text-xs text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
                 >
                   Dismiss
                 </button>
@@ -1636,7 +1664,9 @@ export default function Home() {
             batchId={stage.batchId}
             rows={stage.rows}
             onDone={() => undefined}
-            imagePreviewByFilename={batchPreviewByFilename}
+            imagePreviewByFilename={batchPreviews.byFilename}
+            imagePreviewByUpload={batchPreviews.byUpload}
+            report={stage.report}
           />
         </>
       )}

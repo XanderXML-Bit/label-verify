@@ -227,6 +227,32 @@ export function pairByFilenameStem(files: File[]): PairingResult & { ambiguousIm
   return { paired, unpairedImages, unpairedApplications, ignored, ambiguousImages };
 }
 
+/**
+ * Application documents that compete for an ambiguous image, at the stem
+ * level where the ambiguity occurred. An exact-stem conflict wins over a
+ * relaxed one, matching the order used by `pairByFilenameStem`.
+ */
+export function competingApplications(image: File, applications: File[]): File[] {
+  const strict = stem(image.name);
+  const exact = applications.filter((app) => stem(app.name) === strict);
+  if (exact.length > 1) return exact;
+  const relaxed = stem(image.name, { stripFaceTag: true });
+  return applications.filter(
+    (app) => stem(app.name, { stripFaceTag: true, stripAppTag: true }) === relaxed,
+  );
+}
+
+/** An uploaded image that did not reach the verifier. */
+export interface SkippedImage {
+  image: string;
+  /** Position of the file among the request's file parts. */
+  upload: number;
+  /** `ambiguous`: several application documents match. `unmatched`: none do. */
+  reason: "ambiguous" | "unmatched";
+  /** Competing application documents, set when `reason` is `ambiguous`. */
+  applications?: string[];
+}
+
 export interface PairingSummary {
   mode:
     | "manifest"
@@ -254,6 +280,10 @@ export interface PairingSummary {
    *  (only set on `auto-broadcast` mode). The UI surfaces a banner so
    *  the reviewer can confirm or reject the broadcast. */
   broadcast?: boolean;
+  /** Number of image files in the upload, paired or not. */
+  submittedImages?: number;
+  /** Images that did not reach the verifier, with the reason for each. */
+  skippedImages?: SkippedImage[];
 }
 
 // ─── Content-based pairing fallback ─────────────────────────────────────────
