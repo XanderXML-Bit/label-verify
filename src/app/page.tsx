@@ -1442,16 +1442,12 @@ export default function Home() {
                   onCancel={cancelBatchInFlight}
                 />
               )}
-              {/* iOS-tolerant additive staging — each "Add more files"
-                  picker action appends rather than replaces, so an
-                  iPhone user who needs the full batch can keep adding
-                  one photo at a time without losing the previously-
-                  staged set. Hidden while the batch POST is in flight. */}
+              {/* Keep additive staging until the user needs to replace a rejected upload. */}
               {!batchSubmitting && (
                 <div className="mt-4">
                   <UploadZone
-                    mode="append"
-                    onFiles={handleAdditionalFiles}
+                    mode={stage.submitError ? "replace" : "append"}
+                    onFiles={stage.submitError ? handleFiles : handleAdditionalFiles}
                   />
                 </div>
               )}
@@ -1545,18 +1541,12 @@ export default function Home() {
                 <p className="mt-0.5">{stage.submitError}</p>
               </div>
             )}
-            {/* Primary path: file-upload dropzone for the application
-                file(s). Accepts the same MIMEs as the main UploadZone.
-                Uses `mode="append"` and `handleAdditionalFiles` so the
-                ordering / dedupe semantics match the rest of the
-                "Add more files" flow — and so iOS users on this
-                screen also get the per-platform multi-tap hint. The
-                router detects apps and flips autoPair=true, which
-                moves the user into the "Detected" summary screen. */}
+            {/* Replace a rejected selection without clearing the pasted manifest. */}
             <div className="mt-4">
               <UploadZone
-                mode="append"
-                onFiles={handleAdditionalFiles}
+                disabled={batchSubmitting}
+                mode={stage.submitError ? "replace" : "append"}
+                onFiles={stage.submitError ? handleFiles : handleAdditionalFiles}
               />
             </div>
             <details className="mt-4">

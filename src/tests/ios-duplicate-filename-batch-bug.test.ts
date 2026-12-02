@@ -1,33 +1,3 @@
-// Wave-35k bug replication — iOS batch upload collapses to one image.
-//
-// User-reported production bug 2026-05-18:
-//   "Upload the files, they register. They show on the screen, on
-//   the web app. It shows the application data and the images, and
-//   yet still, it will report only one image being outputted, even
-//   though there's five."
-//
-// Hypothesis: iOS Safari's Photos picker emits multiple files with
-// the SAME `name` (often "image.jpg" for camera-roll photos, or the
-// same `IMG_NNNN.HEIC` from a synced library when burst/screenshot
-// metadata gets normalised). Distinct `size` + `lastModified` keeps
-// the CLIENT-side `mergeFilesForRestage` dedup happy (so the user
-// sees five thumbnails in the staging tray). But the server-side
-// batch route has two Maps keyed by `stem(file.name)` —
-//
-//   1. `/api/verify/batch/route.ts:234`  (explicit-manifest path)
-//        `fileMap.set(stem(value.name), value)`
-//   2. `/api/verify/batch/route.ts:366`  (inline-manifest auto-detect)
-//        `imagesByStem = new Map(candidateImages.map((img) =>
-//                                  [pairingStem(img.name), img]))`
-//
-// — and the Map<string,File> overwrite-on-set semantics collapse
-// all five iOS files into one entry. Only the LAST file with the
-// shared stem survives. Manifest rows 2..N then either pair to the
-// SAME File (caught by `matchedImagesInThisManifest.has`) or fail
-// outright.
-//
-// This file pins the bug. The fix lives in wave-35k alongside.
-
 import { describe, expect, it, vi } from "vitest";
 import type { VerifyResponse } from "@/lib/types";
 
@@ -98,107 +68,45 @@ const DECLARED_BASE = {
   country_of_origin: "USA",
 };
 
-describe("/api/verify/batch — iOS 5-photos-all-named-the-same regression", () => {
-  it("EXPLICIT MANIFEST: 5 manifest rows + 5 iPhone files (all 'image.jpg') should pair all 5", async () => {
-    verifyLabelMock.mockReset();
-    verifyLabelMock.mockResolvedValue(fakeResult());
-    const fd = new FormData();
-    // The reviewer's manifest references 5 distinct filenames (their
-    // intended names). iOS doesn't know about the manifest — it
-    // sends all 5 photos with the same on-device name.
-    fd.append(
-      "manifest",
-      JSON.stringify([
-        { filename: "image.jpg", ...DECLARED_BASE },
-        { filename: "image.jpg", ...DECLARED_BASE },
-        { filename: "image.jpg", ...DECLARED_BASE },
-        { filename: "image.jpg", ...DECLARED_BASE },
-        { filename: "image.jpg", ...DECLARED_BASE },
-      ]),
-    );
-    // 5 iPhone photos, all named "image.jpg" — distinct size + mtime.
-    fd.append("image", iphoneJpeg("image.jpg", 100));
-    fd.append("image", iphoneJpeg("image.jpg", 200));
-    fd.append("image", iphoneJpeg("image.jpg", 300));
-    fd.append("image", iphoneJpeg("image.jpg", 400));
-    fd.append("image", iphoneJpeg("image.jpg", 500));
-    const resp = await POST(makeReq(fd));
-    expect(resp.status).toBe(200);
-    const body = (await resp.json()) as {
-      count: number;
-      pairing: { mode: string; pairedCount: number };
-      pairingErrors: string[];
-    };
-    // This is the BUG: count was 1 even though 5 distinct files +
-    // 5 manifest rows arrived. The fix should make this 5.
-    expect(body.count).toBe(5);
-    expect(body.pairing.pairedCount).toBe(5);
-  });
-
-  it("INLINE-MANIFEST CSV: 5-row roster + 5 iPhone files (all 'image.jpg') should pair all 5", async () => {
-    verifyLabelMock.mockReset();
-    verifyLabelMock.mockResolvedValue(fakeResult());
-    const csv =
-      "filename,brand_name,class_type,class_category,abv_percent,net_contents,producer,country_of_origin\n" +
-      `image.jpg,Stone's Throw,Pale Ale,beer,6.4,12 fl_oz,Stone's Throw Brewing Co.,USA\n` +
-      `image.jpg,Stone's Throw,Pale Ale,beer,6.4,12 fl_oz,Stone's Throw Brewing Co.,USA\n` +
-      `image.jpg,Stone's Throw,Pale Ale,beer,6.4,12 fl_oz,Stone's Throw Brewing Co.,USA\n` +
-      `image.jpg,Stone's Throw,Pale Ale,beer,6.4,12 fl_oz,Stone's Throw Brewing Co.,USA\n` +
-      `image.jpg,Stone's Throw,Pale Ale,beer,6.4,12 fl_oz,Stone's Throw Brewing Co.,USA\n`;
-    const fd = new FormData();
-    // No `manifest` form field — the CSV is dropped as a regular
-    // file alongside the images. Server should auto-detect it.
-    fd.append("image", iphoneJpeg("image.jpg", 100));
-    fd.append("image", iphoneJpeg("image.jpg", 200));
-    fd.append("image", iphoneJpeg("image.jpg", 300));
-    fd.append("image", iphoneJpeg("image.jpg", 400));
-    fd.append("image", iphoneJpeg("image.jpg", 500));
-    const blob = new Blob([csv], { type: "text/csv" });
-    fd.append(
-      "application",
-      new File([blob], "roster.csv", { type: "text/csv" }),
-    );
-    const resp = await POST(makeReq(fd));
-    expect(resp.status).toBe(200);
-    const body = (await resp.json()) as {
-      count: number;
-      pairing: { mode: string; pairedCount: number };
-    };
-    expect(body.pairing.mode).toMatch(/inline-manifest/);
-    expect(body.count).toBe(5);
-  });
-
-  it("MIXED: 3 unique-named uploads + 2 iPhone duplicates pair as 3 unique + 2 by upload order", async () => {
-    // Regression guard for the multi-map fix: when uploads have a
-    // mix of unique stems AND duplicate-name iOS stems, BOTH paths
-    // (explicit-manifest + inline) must still produce N pairs.
-    verifyLabelMock.mockReset();
-    verifyLabelMock.mockResolvedValue(fakeResult());
-    const fd = new FormData();
-    fd.append(
-      "manifest",
-      JSON.stringify([
-        { filename: "label-001.jpg", ...DECLARED_BASE },
-        { filename: "label-002.jpg", ...DECLARED_BASE },
-        { filename: "label-003.jpg", ...DECLARED_BASE },
-        { filename: "image.jpg", ...DECLARED_BASE },
-        { filename: "image.jpg", ...DECLARED_BASE },
-      ]),
-    );
-    fd.append("image", iphoneJpeg("label-001.jpg", 100));
-    fd.append("image", iphoneJpeg("label-002.jpg", 200));
-    fd.append("image", iphoneJpeg("label-003.jpg", 300));
-    fd.append("image", iphoneJpeg("image.jpg", 400));
-    fd.append("image", iphoneJpeg("image.jpg", 500));
-    const resp = await POST(makeReq(fd));
-    expect(resp.status).toBe(200);
-    const body = (await resp.json()) as {
-      count: number;
-      pairing: { mode: string; pairedCount: number };
-    };
-    expect(body.count).toBe(5);
-    expect(body.pairing.pairedCount).toBe(5);
-  });
+describe("/api/verify/batch with repeated image names", () => {
+  it.each(["pasted JSON", "attached CSV"])(
+    "rejects a %s manifest without guessing from picker order",
+    async (format) => {
+      verifyLabelMock.mockReset();
+      verifyLabelMock.mockResolvedValue(fakeResult());
+      const form = new FormData();
+      for (let index = 1; index <= 5; index++) {
+        form.append("image", iphoneJpeg("image.jpg", index * 100));
+      }
+      if (format === "pasted JSON") {
+        form.append(
+          "manifest",
+          JSON.stringify(
+            Array.from({ length: 5 }, () => ({
+              filename: "image.jpg",
+              ...DECLARED_BASE,
+            })),
+          ),
+        );
+      } else {
+        const csv =
+          "filename,brand_name,class_type,class_category,abv_percent,net_contents,producer,country_of_origin\n" +
+          `image.jpg,${DECLARED_BASE.brand_name},Pale Ale,beer,6.4,12 fl_oz,Synthetic Fixture,USA\n`.repeat(
+            5,
+          );
+        form.append(
+          "application",
+          new File([csv], "roster.csv", { type: "text/csv" }),
+        );
+      }
+      const response = await POST(makeReq(form));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: expect.stringMatching(/^Uploaded images share/),
+      });
+      expect(verifyLabelMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("AUTO-PAIR + BROADCAST: 5 iPhone files (all 'image.jpg') + 1 single-product JSON should pair all 5 via broadcast", async () => {
     verifyLabelMock.mockReset();
