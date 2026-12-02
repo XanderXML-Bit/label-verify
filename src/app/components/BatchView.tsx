@@ -488,11 +488,21 @@ function Row({
    *  File objects). */
   readonly previewUrl?: string;
 }) {
+  const thumbnail = previewUrl ? (
+    // eslint-disable-next-line @next/next/no-img-element -- blob: URL from the user's upload
+    <img
+      src={previewUrl}
+      alt={`Thumbnail of ${row.filename}`}
+      loading="lazy"
+      decoding="async"
+      className="h-full w-full object-cover"
+    />
+  ) : null;
   return (
     <tr className="hover:bg-slate-50 dark:hover:bg-slate-800">
       <td className="px-4 py-2 text-slate-500 dark:text-slate-400">{row.index + 1}</td>
       <td className="px-4 py-2">
-        {previewUrl ? (
+        {thumbnail && row.status === "done" ? (
           <button
             type="button"
             onClick={onOpen}
@@ -500,15 +510,12 @@ function Row({
             className="block h-12 w-12 overflow-hidden rounded border border-slate-200 bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
             title={`Open details for ${row.filename}`}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element -- blob: URL from the user's upload */}
-            <img
-              src={previewUrl}
-              alt={`Thumbnail of ${row.filename}`}
-              loading="lazy"
-              decoding="async"
-              className="h-full w-full object-cover"
-            />
+            {thumbnail}
           </button>
+        ) : thumbnail ? (
+          <div className="h-12 w-12 overflow-hidden rounded border border-slate-300 dark:border-slate-700">
+            {thumbnail}
+          </div>
         ) : (
           <div
             aria-hidden
