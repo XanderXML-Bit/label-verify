@@ -420,6 +420,10 @@ export default function Home() {
             ? stage.apps
             : [];
     const merged = mergeFilesForRestage(existing, newFiles);
+    // Every picked file is already staged (for example, the same image
+    // picked again). Restaging would clear the imported manifest and
+    // the reviewer's edits for no change, so keep the current stage.
+    if (existing.length > 0 && merged.length === mergeFilesForRestage(existing, []).length) return;
     handleFiles(merged);
   }
 

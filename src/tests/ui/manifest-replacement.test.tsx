@@ -160,3 +160,44 @@ it("allows an appended manifest to supersede a busy picker", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("b.csv").parentElement).toHaveTextContent("Parsed b.csv via CSV");
 });
+
+it("keeps the import when the staged image is selected again", async () => {
+  const review = mountReview();
+  await review.stage(review.image, manifest("a"));
+  await review.expectRequests("a");
+  const form = declaration();
+  expect(await screen.findByDisplayValue("Aster")).toBeVisible();
+  await review.user.clear(screen.getByLabelText(/Class \/ type/));
+  await review.user.type(screen.getByLabelText(/Class \/ type/), "Reviewer edit");
+  const aFields = { brand_name: "Aster", class_type: "Reviewer edit", abv_percent: 6, country_of_origin: "Canada", producer: "A works" };
+
+  // The same File twice: "Add more files" dedupes it, so nothing is new.
+  await review.stage(review.image);
+  await review.stage(review.image);
+  await review.expectRequests("a");
+  expect(declaration()).toBe(form);
+  expect(form).toHaveFormValues(aFields);
+  expect(screen.getByText("a.csv").parentElement).toHaveTextContent("Parsed a.csv via CSV");
+  expect(screen.getByAltText("Uploaded label preview")).toBeVisible();
+
+  // A replacement manifest still supersedes the import afterwards.
+  await review.choose("b");
+  await review.expectRequests("a", "b");
+  await waitFor(() => expect(screen.getByText("b.csv").parentElement).toHaveTextContent("Parsed b.csv via CSV"));
+  expect(declaration()).toBe(form);
+  expect(form).toHaveFormValues({ ...bFields, class_type: "Reviewer edit" });
+  expect(screen.queryByText("a.csv")).toBeNull();
+});
+
+it("clears the import when the image is replaced and staged again", async () => {
+  const review = mountReview();
+  await review.stage(review.image, manifest("a"));
+  await review.expectRequests("a");
+  expect(await screen.findByDisplayValue("Aster")).toBeVisible();
+  await review.user.click(screen.getByRole("button", { name: "Replace image" }));
+  await review.stage(review.image);
+  expect(screen.getByAltText("Uploaded label preview")).toBeVisible();
+  expect(declaration()).toHaveFormValues({ brand_name: "", class_type: "", producer: "" });
+  expect(screen.queryByText("a.csv")).toBeNull();
+  await review.expectRequests("a");
+});
