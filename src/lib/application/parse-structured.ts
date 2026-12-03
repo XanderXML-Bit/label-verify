@@ -1,11 +1,6 @@
 import type { DeclaredFields } from "@/lib/types";
 import { rowToDeclared } from "./row-to-declared";
-import {
-  detectJsonManifestShape,
-  detectCsvManifestShape,
-  filenameValues,
-  findFilenameAlias,
-} from "./detect-manifest";
+import { detectJsonManifestShape, detectCsvManifestShape } from "./detect-manifest";
 
 // ─── Structured-format parsers (JSON, CSV) ─────────────────────────────────
 //
@@ -46,23 +41,22 @@ function stemOf(filename: string): string {
 
 /**
  * Prefer a unique basename match. Compare stems only when no basename
- * matches. `namesOf` returns every filename a row declares; a row
- * matches when any of them does, so the result does not depend on row
- * order or on which spelling of the filename key a row uses.
+ * matches. `namesOf` returns the row's authoritative filenames.
+ * Count a row once even if more than one name matches.
  */
 function pickRowByFilename(
   rows: Record<string, string>[],
   imageFilename: string,
-  namesOf: (row: Record<string, string>) => string[],
+  namesOf: (row: Record<string, string>, index: number) => string[],
 ): Record<string, string> | undefined {
   const target = basename(imageFilename);
   const targetBase = target.toLowerCase();
   const targetStem = stemOf(target);
-  const exact = rows.filter((row) =>
-    namesOf(row).some((name) => basename(name).toLowerCase() === targetBase),
+  const exact = rows.filter((row, index) =>
+    namesOf(row, index).some((name) => basename(name).toLowerCase() === targetBase),
   );
-  const matches = exact.length ? exact : rows.filter((row) =>
-    namesOf(row).some((name) => stemOf(name) === targetStem),
+  const matches = exact.length ? exact : rows.filter((row, index) =>
+    namesOf(row, index).some((name) => stemOf(name) === targetStem),
   );
 
   if (matches.length > 1) {
@@ -81,29 +75,19 @@ export function parseApplicationJson(
   warnings: string[];
 } {
   const warnings: string[] = [];
-  const shape = detectJsonManifestShape(text);
+  const shape = detectJsonManifestShape(text, {
+    captureFilenameCandidates: Boolean(options.imageFilename),
+  });
   if (shape.kind === "unparseable") {
     throw new Error(shape.reason);
   }
 
   if (shape.kind === "multi-row") {
-    // Try to pick the row matching the caller-supplied image filename.
-    // Filename-keyed object maps use only their top-level image key
-    // (the synthesized `filename` field); an inner `Filename` must not
-    // override it. JSON arrays can have different keys per row, so
-    // find the filename alias across all rows and read every spelling
-    // of it on every row.
-    const alias = shape.keyedMap ? null : findFilenameAlias(shape.rows);
-    const namesOf = shape.keyedMap
-      ? (row: Record<string, string>) => (row.filename ? [row.filename] : [])
-      : alias
-        ? (row: Record<string, string>) => filenameValues(row, alias)
-        : null;
-    if (options.imageFilename && namesOf) {
-      const row = pickRowByFilename(
-        shape.rows,
-        options.imageFilename,
-        namesOf,
+    const { filenameCandidates, keyedMap } = shape;
+    const hasAlias = filenameCandidates?.some((names) => names !== undefined);
+    if (options.imageFilename && (keyedMap || hasAlias)) {
+      const row = pickRowByFilename(shape.rows, options.imageFilename, (row, index) =>
+        keyedMap ? [row.filename!] : filenameCandidates?.[index] ?? [],
       );
       if (row) {
         return { fields: rowToDeclared(row), warnings };

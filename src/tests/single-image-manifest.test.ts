@@ -33,6 +33,8 @@ async function upload(format: Format, text: string, imageFilename?: string) {
   if (imageFilename) form.append("imageFilename", imageFilename);
   const response = await POST(new Request("http://test.local/api/application/parse", {
     method: "POST",
+    // Give each format its own fixture caller so the route's rate limit stays active.
+    headers: { "x-real-ip": `192.0.2.${formats.indexOf(format) + 1}` },
     body: form,
   }));
   return { status: response.status, body: await response.json() };
@@ -135,6 +137,50 @@ describe("JSON array rows with different keys", () => {
       expect(result.status).toBe(200);
       expect(result.body.fields).toEqual({ brand_name: "Aster", country_of_origin: null });
       expect(result.body.warnings).toEqual([]);
+    }
+  });
+});
+
+describe("JSON filename identity before field flattening", () => {
+  it.each([
+    {
+      name: "a basename under another row's alias beats a stem",
+      rows: [stem, { "Image Filename": "Front.jpg", brand_name: "Aster" }],
+    },
+    {
+      name: "a blank higher alias does not hide a usable lower alias",
+      rows: [unrelated, { Filename: " ", file: "Front.jpg", brand_name: "Aster" }],
+    },
+    {
+      name: "a lower alias cannot beat another row's stem",
+      rows: [
+        { ...unrelated, id: "Front.jpg" },
+        { "Image Filename": "Front.png", brand_name: "Aster" },
+      ],
+    },
+    {
+      name: "nested filenames cannot replace or supply an outer alias",
+      rows: [
+        { fields: { filename: "Front.jpg", brand_name: "Birch" } },
+        { filename: "Front.jpg", fields: { filename: "back.jpg", brand_name: "Aster" } },
+      ],
+    },
+  ])("selects without a warning when $name", async ({ rows }) => {
+    for (const ordered of [rows, [...rows].reverse()]) {
+      const result = await upload("JSON array", JSON.stringify(ordered), image);
+      expect(result.status).toBe(200);
+      expect(result.body.fields).toEqual({ brand_name: "Aster", country_of_origin: null });
+      expect(result.body.warnings).toEqual([]);
+    }
+  });
+
+  it("refuses a basename tie across different alias families", async () => {
+    const rows = [exact, { "Image Filename": "west/Front.jpg", brand_name: "Birch" }];
+    for (const ordered of [rows, [...rows].reverse()]) {
+      const result = await upload("JSON array", JSON.stringify(ordered), image);
+      expect(result.status).toBe(400);
+      expect(result.body.code).toBe("parse-failed");
+      expect(result.body).not.toHaveProperty("fields");
     }
   });
 });

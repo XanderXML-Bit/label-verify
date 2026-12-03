@@ -34,32 +34,25 @@ function normaliseColumnName(name: string): string {
     .replace(/[\s_-]+/g, "_");
 }
 
-/**
- * Find the filename alias across every row, not just the first one.
- * JSON rows can carry different keys, so the answer must not depend on
- * row order or key order: collect every normalised key, then take the
- * alias that appears earliest in FILENAME_COLUMN_ALIASES. The result is
- * the normalised alias, not a raw key, because rows may spell it
- * differently (`Filename`, `filename`, `File Name`...). Read a row's
- * values for it with `filenameValues`.
- */
-export function findFilenameAlias(rows: readonly Record<string, string>[]): string | null {
-  const seen = new Set<string>();
-  for (const row of rows) {
-    for (const key of Object.keys(row)) seen.add(normaliseColumnName(key));
+// An empty list means the row declares an alias but has no usable value.
+function outerFilenameValues(record: unknown): string[] | undefined {
+  if (typeof record !== "object" || record === null) return undefined;
+  const byAlias = new Map<string, string[]>();
+  for (const [key, value] of Object.entries(record)) {
+    const alias = normaliseColumnName(key);
+    if (!FILENAME_COLUMN_ALIASES.has(alias)) continue;
+    const names = byAlias.get(alias) ?? [];
+    if (value != null && typeof value !== "object") {
+      const name = String(value);
+      if (name.trim()) names.push(name);
+    }
+    byAlias.set(alias, names);
   }
   for (const alias of FILENAME_COLUMN_ALIASES) {
-    if (seen.has(alias)) return alias;
+    const names = byAlias.get(alias);
+    if (names?.length) return names;
   }
-  return null;
-}
-
-/** Every value in `row` whose key normalises to `alias`, in key order. */
-export function filenameValues(row: Record<string, string>, alias: string): string[] {
-  return Object.keys(row)
-    .filter((key) => normaliseColumnName(key) === alias)
-    .map((key) => row[key]!)
-    .filter((value) => value !== "");
+  return byAlias.size ? [] : undefined;
 }
 
 export type ManifestShape =
@@ -83,6 +76,8 @@ export type ManifestShape =
        *  `filename` field is the only filename; inner rows may carry
        *  unrelated filename-like keys that must not override it. */
       keyedMap?: true;
+      /** Single-image identifiers in row order, captured before flattening. */
+      filenameCandidates?: (string[] | undefined)[];
     }
   | {
       kind: "unparseable";
@@ -137,7 +132,10 @@ export function detectCsvManifestShape(text: string): ManifestShape {
  * length > 1) or a single-product application (object, or single-element
  * array). Empty arrays / non-object roots are `unparseable`.
  */
-export function detectJsonManifestShape(text: string): ManifestShape {
+export function detectJsonManifestShape(
+  text: string,
+  { captureFilenameCandidates = false } = {},
+): ManifestShape {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -148,6 +146,9 @@ export function detectJsonManifestShape(text: string): ManifestShape {
     if (parsed.length === 0) {
       return { kind: "unparseable", reason: "JSON array is empty." };
     }
+    const filenameCandidates = captureFilenameCandidates && parsed.length > 1
+      ? parsed.map(outerFilenameValues)
+      : undefined;
     // Coerce each element into a Record<string, string> the pairer
     // can consume. Nested objects are flattened one level the same
     // way parseApplicationJson handles them.
@@ -169,6 +170,7 @@ export function detectJsonManifestShape(text: string): ManifestShape {
       rows,
       hasFilenameColumn: filenameColumn !== null,
       filenameColumn,
+      ...(filenameCandidates && { filenameCandidates }),
     };
   }
   if (typeof parsed === "object" && parsed !== null) {
