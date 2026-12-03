@@ -1308,8 +1308,8 @@ export default function Home() {
                 Staged application file{stage.apps.length === 1 ? "" : "s"} ({stage.apps.length})
               </div>
               <ul className="mt-1 list-inside list-disc font-mono text-xs text-slate-700 dark:text-slate-200">
-                {stage.apps.slice(0, 8).map((f) => (
-                  <li key={f.name}>{f.name}</li>
+                {stage.apps.slice(0, 8).map((f, i) => (
+                  <li key={i}>{f.name}</li>
                 ))}
                 {stage.apps.length > 8 && (
                   <li className="list-none text-slate-500 dark:text-slate-400">
@@ -1442,8 +1442,8 @@ export default function Home() {
                     Images ({imageFiles.length})
                   </div>
                   <ul className="mt-1 list-inside list-disc font-mono text-xs text-slate-700 dark:text-slate-200">
-                    {imageFiles.slice(0, 8).map((f) => (
-                      <li key={f.name}>{f.name}</li>
+                    {imageFiles.slice(0, 8).map((f, i) => (
+                      <li key={i}>{f.name}</li>
                     ))}
                     {imageFiles.length > 8 && (
                       <li className="list-none text-slate-500 dark:text-slate-400">
@@ -1457,8 +1457,8 @@ export default function Home() {
                     Application files ({appFiles.length})
                   </div>
                   <ul className="mt-1 list-inside list-disc font-mono text-xs text-slate-700 dark:text-slate-200">
-                    {appFiles.slice(0, 8).map((f) => (
-                      <li key={f.name}>{f.name}</li>
+                    {appFiles.slice(0, 8).map((f, i) => (
+                      <li key={i}>{f.name}</li>
                     ))}
                     {appFiles.length > 8 && (
                       <li className="list-none text-slate-500 dark:text-slate-400">

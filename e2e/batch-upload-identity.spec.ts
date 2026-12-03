@@ -3,6 +3,13 @@ import { deflateSync } from "node:zlib";
 import { test, expect, type Page, type Request } from "@playwright/test";
 import { isOfflineDemo } from "./demo-mode";
 
+// The batch route rate-limits by caller. Give each test its own address.
+let caller = 0;
+test.beforeEach(async ({ page }) => {
+  caller += 1;
+  await page.setExtraHTTPHeaders({ "x-forwarded-for": `198.18.${process.pid % 250}.${caller}` });
+});
+
 // ─── E2E: same-name twins keep their own previews across a reconnect ───────
 //
 // Upgrade contract agents:t_93285c89 and composition decision
@@ -104,7 +111,13 @@ function result(verdict: "pass" | "review") {
   return {
     verdict,
     imageQuality: "good",
-    fields: {},
+    // The detail view reads every field comparison.
+    fields: Object.fromEntries(
+      ["brand_name", "class_type", "abv_percent", "net_contents", "producer", "country_of_origin"].map((field) => [
+        field,
+        { field, status: "pass", expected: "Seal", actual: "Seal", confidence: 0.9 },
+      ]),
+    ),
     governmentWarning: { ...ok, subscores: { text: ok, caps: ok, bold: ok, size: ok } },
     extracted: {},
     timings: { preprocess: 1, ocr: 1, vision: 1, matching: 1, total: 4 },
@@ -178,6 +191,8 @@ for (const viewport of [
       await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body });
     });
 
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
     await page.goto("/");
     await page.setInputFiles('input[type="file"]', FILES);
     await page.getByRole("button", { name: /Verify batch|Verify all/i }).first().click();
@@ -195,6 +210,8 @@ for (const viewport of [
     const rows = page.getByRole("region", { name: "Batch results table" }).locator("tbody tr");
     for (const [i, expected] of [[0, sha(RED)], [1, sha(BLUE)]] as const) {
       await rows.nth(i).getByRole("button", { name: "Open details for seal.png" }).last().click();
+      await page.waitForTimeout(300);
+      expect(pageErrors).toEqual([]);
       const src = await page.getByAltText(/submitted label|label preview/i).first().getAttribute("src");
       const digest = await page.evaluate(async (url) => {
         const bytes = await (await fetch(url!)).arrayBuffer();
@@ -231,6 +248,9 @@ test("Cancel retires the pasted batch manifest", async ({ page, request }) => {
 // is billed. The notice must name each skipped image with its real reason.
 
 const ok = declared("Okra");
+const CLAY = png(150, 90, 40);
+const OKRA = png(40, 150, 90);
+const STRAY = png(90, 40, 150);
 const blankBrand = Buffer.from(JSON.stringify({ ...JSON.parse(declared("x").toString()), brand_name: "" }));
 
 for (const viewport of [
@@ -243,23 +263,34 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await page.goto("/");
     await page.setInputFiles('input[type="file"]', [
-      { name: "clay.png", mimeType: "image/png", buffer: png(150, 90, 40) },
+      { name: "clay.png", mimeType: "image/png", buffer: CLAY },
       { name: "clay.json", mimeType: "application/json", buffer: blankBrand },
-      { name: "okra.png", mimeType: "image/png", buffer: png(40, 150, 90) },
+      { name: "okra.png", mimeType: "image/png", buffer: OKRA },
       { name: "okra.json", mimeType: "application/json", buffer: ok },
-      { name: "stray.png", mimeType: "image/png", buffer: png(90, 40, 150) },
+      { name: "stray.png", mimeType: "image/png", buffer: STRAY },
     ]);
+    // Positions come from the multipart body the page actually sent. The
+    // request continues unchanged to the real route.
+    let at = new Map<string, number>();
+    await page.route("**/api/verify/batch", async (route) => {
+      at = uploadPositions(route.request());
+      await route.continue();
+    });
     const response = page.waitForResponse((r) => r.url().endsWith("/api/verify/batch") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Verify batch|Verify all/i }).first().click();
-    const body = (await (await response).json()) as {
+    const sent = await response;
+    expect(sent.status()).toBe(200);
+    const body = (await sent.json()) as {
       pairing: { skippedImages: Array<{ image: string; upload: number; reason: string }> };
       results: Array<{ filename: string; upload: number }>;
     };
-    expect(body.pairing.skippedImages.map((x) => [x.image, x.upload, x.reason])).toEqual([
-      ["clay.png", 0, "matched-invalid"],
-      ["stray.png", 4, "unmatched"],
-    ]);
-    expect(body.results.map((r) => [r.filename, r.upload])).toEqual([["okra.png", 2]]);
+    expect(body.pairing.skippedImages.map((x) => [x.image, x.upload, x.reason])).toEqual(
+      [
+        ["clay.png", at.get(sha(CLAY)), "matched-invalid"],
+        ["stray.png", at.get(sha(STRAY)), "unmatched"],
+      ].sort((a, b) => (a[1] as number) - (b[1] as number)),
+    );
+    expect(body.results.map((r) => [r.filename, r.upload])).toEqual([["okra.png", at.get(sha(OKRA))]]);
 
     const notice = page.getByRole("region", { name: "Images not verified" });
     await expect(notice).toContainText("3 images submitted · 1 sent to the verifier · 2 not verified");
@@ -274,9 +305,9 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await page.goto("/");
     await page.setInputFiles('input[type="file"]', [
-      { name: "clay.png", mimeType: "image/png", buffer: png(150, 90, 40) },
-      { name: "okra.png", mimeType: "image/png", buffer: png(40, 150, 90) },
-      { name: "stray.png", mimeType: "image/png", buffer: png(90, 40, 150) },
+      { name: "clay.png", mimeType: "image/png", buffer: CLAY },
+      { name: "okra.png", mimeType: "image/png", buffer: OKRA },
+      { name: "stray.png", mimeType: "image/png", buffer: STRAY },
     ]);
     const base = JSON.parse(ok.toString()) as Record<string, unknown>;
     const manifest = page.getByRole("textbox", { name: /Batch manifest/i });
@@ -287,15 +318,24 @@ for (const viewport of [
         { filename: "okra.png", ...base },
       ]),
     );
+    let at = new Map<string, number>();
+    await page.route("**/api/verify/batch", async (route) => {
+      at = uploadPositions(route.request());
+      await route.continue();
+    });
     const response = page.waitForResponse((r) => r.url().endsWith("/api/verify/batch") && r.request().method() === "POST");
     await page.getByRole("button", { name: /Submit with pasted manifest/i }).click();
-    const body = (await (await response).json()) as {
+    const sent = await response;
+    expect(sent.status()).toBe(200);
+    const body = (await sent.json()) as {
       pairing: { skippedImages: Array<{ image: string; upload: number; reason: string }> };
     };
-    expect(body.pairing.skippedImages.map((x) => [x.image, x.upload, x.reason])).toEqual([
-      ["clay.png", 0, "matched-invalid"],
-      ["stray.png", 2, "unmatched"],
-    ]);
+    expect(body.pairing.skippedImages.map((x) => [x.image, x.upload, x.reason])).toEqual(
+      [
+        ["clay.png", at.get(sha(CLAY)), "matched-invalid"],
+        ["stray.png", at.get(sha(STRAY)), "unmatched"],
+      ].sort((a, b) => (a[1] as number) - (b[1] as number)),
+    );
 
     const notice = page.getByRole("region", { name: "Images not verified" });
     await expect(notice).toContainText("3 images submitted · 1 sent to the verifier · 2 not verified");

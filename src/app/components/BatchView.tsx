@@ -257,7 +257,12 @@ export function BatchView({
     // Captured when the connection opens. Every callback checks it, so a
     // retired connection can never change this job's rows or state.
     const bindings = bindingsRef.current.map;
+    // `closed` stops handling once the stream finishes or is retired.
+    // `retired` is set only when this connection is replaced or unmounted.
+    // Queued row updates check `retired`, not `closed`: React may run them
+    // after a `done` that arrived in the same task, and they must still land.
     let closed = false;
+    let retired = false;
     const invalidUpload = (upload: number) =>
       (imagePreviewByUpload !== undefined && upload >= imagePreviewByUpload.length) ||
       (uploadIsImage !== undefined && uploadIsImage[upload] !== true) ||
@@ -279,7 +284,7 @@ export function BatchView({
       }
       const upload = resolveBinding(bindings, data.index, data, invalidUpload);
       setRows((prev) => {
-        if (closed) return prev;
+        if (retired) return prev;
         const next = prev.slice();
         // A repeated terminal event replaces its slot; it never appends.
         next[data.index] = data.status === "done"
@@ -320,6 +325,7 @@ export function BatchView({
     };
     return () => {
       closed = true;
+      retired = true;
       es.close();
     };
     // Wave-34 audit fix #5: `onDone` was previously listed in the

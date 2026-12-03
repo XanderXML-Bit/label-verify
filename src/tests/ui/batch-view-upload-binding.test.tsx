@@ -52,6 +52,16 @@ class StreamStub {
       }
     });
   }
+  /** Delivers several events in one task, as one network chunk would. */
+  emitAll(events: Array<[string, unknown]>) {
+    act(() => {
+      for (const [type, data] of events) {
+        for (const fn of this.listeners.get(type) ?? []) {
+          fn(new MessageEvent(type, { data: JSON.stringify(data) }));
+        }
+      }
+    });
+  }
   drop() {
     this.readyState = StreamStub.CLOSED;
     act(() => this.onerror?.());
@@ -162,16 +172,30 @@ describe("BatchView upload binding", () => {
     expect(second.url).toBe("/api/verify/batch/A/stream");
 
     // An older stream writer replays stored rows without the field.
-    second.emit("item", seal0);
-    second.emit("item", seal1);
-    second.emit("item", rill);
-    second.emit("done", { passed: 1, failed: 0, review: 1, errored: 1 });
+    second.emitAll([
+      ["item", seal0],
+      ["item", seal1],
+      ["item", rill],
+      ["done", { passed: 1, failed: 0, review: 1, errored: 1 }],
+    ]);
 
     expect(thumbnails()).toEqual([RED, BLUE, null]);
     expect(screen.getAllByRole("row")).toHaveLength(4);
     expect(openDetail(0)).toBe(RED);
     expect(openDetail(1)).toBe(BLUE);
     expect(screen.getByText("3 / 3 complete · Done")).toBeInTheDocument();
+  });
+
+  it("applies every row delivered in the same chunk as done", () => {
+    render(view());
+    StreamStub.instances[0]!.emitAll([
+      ["item", { ...seal0, upload: 1 }],
+      ["item", { ...seal1, upload: 3 }],
+      ["item", rill],
+      ["done", { passed: 1, failed: 0, review: 1, errored: 1 }],
+    ]);
+    expect(screen.getByText("3 / 3 complete · Done")).toBeInTheDocument();
+    expect(thumbnails()).toEqual([RED, BLUE, null]);
   });
 
   it("binds a row that first arrives unbound once a later event names its upload", () => {
