@@ -34,6 +34,27 @@ function normaliseColumnName(name: string): string {
     .replace(/[\s_-]+/g, "_");
 }
 
+/**
+ * Find the filename column across every row, not just the first one.
+ * JSON rows can carry different keys, so the answer must not depend on
+ * row order or key order: collect every key, then take the one whose
+ * alias appears earliest in FILENAME_COLUMN_ALIASES.
+ */
+export function findFilenameColumn(rows: readonly Record<string, string>[]): string | null {
+  const byAlias = new Map<string, string>();
+  for (const row of rows) {
+    for (const key of Object.keys(row)) {
+      const alias = normaliseColumnName(key);
+      if (FILENAME_COLUMN_ALIASES.has(alias) && !byAlias.has(alias)) byAlias.set(alias, key);
+    }
+  }
+  for (const alias of FILENAME_COLUMN_ALIASES) {
+    const key = byAlias.get(alias);
+    if (key !== undefined) return key;
+  }
+  return null;
+}
+
 export type ManifestShape =
   | {
       kind: "single-row";

@@ -3,6 +3,7 @@ import { rowToDeclared } from "./row-to-declared";
 import {
   detectJsonManifestShape,
   detectCsvManifestShape,
+  findFilenameColumn,
 } from "./detect-manifest";
 
 // ─── Structured-format parsers (JSON, CSV) ─────────────────────────────────
@@ -83,14 +84,16 @@ export function parseApplicationJson(
 
   if (shape.kind === "multi-row") {
     // Try to pick the row matching the caller-supplied image filename.
-    // detectJsonManifestShape sets `hasFilenameColumn: true` and
-    // `filenameColumn` for both filename-keyed object maps (synthesized
-    // `filename` field) and array-of-rows with a real filename column.
-    if (options.imageFilename && shape.hasFilenameColumn && shape.filenameColumn) {
+    // JSON rows can have different keys, so look for the filename
+    // column across all rows instead of trusting the first row's keys.
+    // Filename-keyed object maps resolve to their synthesized
+    // `filename` field.
+    const filenameColumn = findFilenameColumn(shape.rows);
+    if (options.imageFilename && filenameColumn) {
       const row = pickRowByFilename(
         shape.rows,
         options.imageFilename,
-        shape.filenameColumn,
+        filenameColumn,
       );
       if (row) {
         return { fields: rowToDeclared(row), warnings };

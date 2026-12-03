@@ -100,3 +100,41 @@ it.each([
   expect(result.body.fields).toEqual({ brand_name: "Holly", country_of_origin: null });
   expect(result.body.warnings).toEqual([expect.stringContaining(`${prefix} contains 2 rows; using the first.`)]);
 });
+
+describe("JSON array rows with different keys", () => {
+  const unnamed = { brand_name: "Holly" };
+  const placements = [
+    { name: "first", place: <T,>(row: T, rows: T[]) => [row, ...rows] },
+    { name: "middle", place: <T,>(row: T, rows: T[]) => [rows[0]!, row, ...rows.slice(1)] },
+    { name: "last", place: <T,>(row: T, rows: T[]) => [...rows, row] },
+  ];
+
+  it.each(placements)("reports a tie when the unnamed row is $name", async ({ place }) => {
+    const result = await upload("JSON array", JSON.stringify(place<object>(unnamed, [exact, otherExact])), image);
+    expect(result.status).toBe(400);
+    expect(result.body.code).toBe("parse-failed");
+    expect(result.body.error).toContain('Multiple manifest rows match image "Front.jpg"');
+  });
+
+  it.each(placements)("returns the only match when the unnamed row is $name", async ({ place }) => {
+    const result = await upload("JSON array", JSON.stringify(place<object>(unnamed, [unrelated, exact])), image);
+    expect(result.status).toBe(200);
+    expect(result.body.fields).toEqual({ brand_name: "Aster", country_of_origin: null });
+    expect(result.body.warnings).toEqual([]);
+  });
+
+  it("chooses the filename column by name, not by which key comes first", async () => {
+    // `id` is also a filename alias. A row that lists it first must not
+    // make the parser match against ids instead of filenames.
+    const rows = [
+      { id: "lot-7", brand_name: "Holly" },
+      { filename: "east/Front.jpg", id: "lot-8", brand_name: "Aster" },
+    ];
+    for (const ordered of [rows, [...rows].reverse()]) {
+      const result = await upload("JSON array", JSON.stringify(ordered), image);
+      expect(result.status).toBe(200);
+      expect(result.body.fields).toEqual({ brand_name: "Aster", country_of_origin: null });
+      expect(result.body.warnings).toEqual([]);
+    }
+  });
+});
