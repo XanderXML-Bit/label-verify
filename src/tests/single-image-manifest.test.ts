@@ -138,3 +138,65 @@ describe("JSON array rows with different keys", () => {
     }
   });
 });
+
+describe("JSON filename keys spelled differently", () => {
+  const tieError = 'Multiple manifest rows match image "Front.jpg"';
+
+  it.each([
+    { name: "capitalization", west: "Filename", east: "filename" },
+    { name: "separators", west: "Image Filename", east: "image-filename" },
+  ])("reports a tie across $name in both row orders", async ({ west, east }) => {
+    const rows = [
+      { [west]: "west/Front.jpg", brand_name: "Birch" },
+      { [east]: "east/Front.jpg", brand_name: "Aster" },
+    ];
+    for (const ordered of [rows, [...rows].reverse()]) {
+      const result = await upload("JSON array", JSON.stringify(ordered), image);
+      expect(result.status).toBe(400);
+      expect(result.body.code).toBe("parse-failed");
+      expect(result.body.error).toContain(tieError);
+      expect(result.body).not.toHaveProperty("fields");
+    }
+  });
+
+  it("reports a tie whichever spelling a row lists first", async () => {
+    const other = { filename: "west/Front.jpg", brand_name: "Birch" };
+    const spellings: [string, string][] = [["Filename", "east/Front.jpg"], ["filename", "back.jpg"]];
+    for (const keys of [spellings, [...spellings].reverse()]) {
+      const both = { ...Object.fromEntries(keys), brand_name: "Aster" };
+      for (const rows of [[both, other], [other, both]]) {
+        const result = await upload("JSON array", JSON.stringify(rows), image);
+        expect(result.status).toBe(400);
+        expect(result.body.error).toContain(tieError);
+      }
+    }
+  });
+
+  it("returns the only row whose spelling matches", async () => {
+    const rows = [
+      { Filename: "west/Back.jpg", brand_name: "Birch" },
+      { filename: "east/Front.jpg", brand_name: "Aster" },
+    ];
+    for (const ordered of [rows, [...rows].reverse()]) {
+      const result = await upload("JSON array", JSON.stringify(ordered), image);
+      expect(result.status).toBe(200);
+      expect(result.body.fields).toEqual({ brand_name: "Aster", country_of_origin: null });
+      expect(result.body.warnings).toEqual([]);
+    }
+  });
+});
+
+describe("filename-keyed JSON with inner filename keys", () => {
+  it("uses the top-level image key, not an inner Filename", async () => {
+    const entries: [string, object][] = [
+      ["back.jpg", { Filename: "east/Front.jpg", fields: { brand_name: "Back" } }],
+      ["east/Front.jpg", { Filename: "unrelated.jpg", fields: { brand_name: "Aster" } }],
+    ];
+    for (const ordered of [entries, [...entries].reverse()]) {
+      const result = await upload("filename-keyed JSON", JSON.stringify(Object.fromEntries(ordered)), image);
+      expect(result.status).toBe(200);
+      expect(result.body.fields).toEqual({ brand_name: "Aster", country_of_origin: null });
+      expect(result.body.warnings).toEqual([]);
+    }
+  });
+});

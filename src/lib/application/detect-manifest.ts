@@ -35,24 +35,31 @@ function normaliseColumnName(name: string): string {
 }
 
 /**
- * Find the filename column across every row, not just the first one.
+ * Find the filename alias across every row, not just the first one.
  * JSON rows can carry different keys, so the answer must not depend on
- * row order or key order: collect every key, then take the one whose
- * alias appears earliest in FILENAME_COLUMN_ALIASES.
+ * row order or key order: collect every normalised key, then take the
+ * alias that appears earliest in FILENAME_COLUMN_ALIASES. The result is
+ * the normalised alias, not a raw key, because rows may spell it
+ * differently (`Filename`, `filename`, `File Name`...). Read a row's
+ * values for it with `filenameValues`.
  */
-export function findFilenameColumn(rows: readonly Record<string, string>[]): string | null {
-  const byAlias = new Map<string, string>();
+export function findFilenameAlias(rows: readonly Record<string, string>[]): string | null {
+  const seen = new Set<string>();
   for (const row of rows) {
-    for (const key of Object.keys(row)) {
-      const alias = normaliseColumnName(key);
-      if (FILENAME_COLUMN_ALIASES.has(alias) && !byAlias.has(alias)) byAlias.set(alias, key);
-    }
+    for (const key of Object.keys(row)) seen.add(normaliseColumnName(key));
   }
   for (const alias of FILENAME_COLUMN_ALIASES) {
-    const key = byAlias.get(alias);
-    if (key !== undefined) return key;
+    if (seen.has(alias)) return alias;
   }
   return null;
+}
+
+/** Every value in `row` whose key normalises to `alias`, in key order. */
+export function filenameValues(row: Record<string, string>, alias: string): string[] {
+  return Object.keys(row)
+    .filter((key) => normaliseColumnName(key) === alias)
+    .map((key) => row[key]!)
+    .filter((value) => value !== "");
 }
 
 export type ManifestShape =
@@ -72,6 +79,10 @@ export type ManifestShape =
       /** The actual column name that matched the alias, if any. The
        *  pairer reads `row[filenameColumn]` to look up the image. */
       filenameColumn: string | null;
+      /** True for a filename-keyed object map. Its synthesized
+       *  `filename` field is the only filename; inner rows may carry
+       *  unrelated filename-like keys that must not override it. */
+      keyedMap?: true;
     }
   | {
       kind: "unparseable";
@@ -196,6 +207,7 @@ export function detectJsonManifestShape(text: string): ManifestShape {
         rows,
         hasFilenameColumn: true,
         filenameColumn: "filename",
+        keyedMap: true,
       };
     }
     return {
