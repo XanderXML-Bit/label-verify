@@ -1,0 +1,307 @@
+import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
+import { test, expect, type Page, type Request } from "@playwright/test";
+import { isOfflineDemo } from "./demo-mode";
+
+// ─── E2E: same-name twins keep their own previews across a reconnect ───────
+//
+// Upgrade contract agents:t_93285c89 and composition decision
+// agents:t_bb73fd39. The batch POST and its stream are stubbed so the
+// browser's own EventSource reconnect can be scripted. The stream names
+// upload positions read from the multipart body the page actually sent,
+// so each expected preview is tied to real upload bytes, not to a filename.
+
+function crc32(buf: Buffer): number {
+  let c = ~0;
+  for (const byte of buf) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+
+/** A valid 16×16 solid-colour PNG. */
+function png(r: number, g: number, b: number): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(16, 0);
+  ihdr.writeUInt32BE(16, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: 16 }, () => [r, g, b]).flat())]);
+  const raw = Buffer.concat(Array.from({ length: 16 }, () => row));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+const declared = (brand: string) =>
+  Buffer.from(
+    JSON.stringify({
+      brand_name: brand,
+      class_type: "Pilsner",
+      class_category: "beer",
+      abv_percent: 5,
+      net_contents: "12 fl_oz",
+      producer: "Fixture Brewery",
+      country_of_origin: "USA",
+    }),
+  );
+
+const RED = png(200, 30, 30);
+const BLUE = png(30, 30, 200);
+const GREEN = png(30, 160, 60);
+const ORPHAN = png(120, 120, 120);
+
+const FILES = [
+  { name: "seal.json", mimeType: "application/json", buffer: declared("Seal") },
+  { name: "seal.png", mimeType: "image/png", buffer: RED },
+  { name: "orphan.png", mimeType: "image/png", buffer: ORPHAN },
+  { name: "seal.png", mimeType: "image/png", buffer: BLUE },
+  { name: "rill.json", mimeType: "application/json", buffer: declared("Rill") },
+  { name: "rill.png", mimeType: "image/png", buffer: GREEN },
+];
+
+/** Upload position of each file part in the multipart body, keyed by content hash. */
+function uploadPositions(req: Request): Map<string, number> {
+  const type = req.headers()["content-type"] ?? "";
+  const boundary = /boundary=(.+)$/.exec(type)?.[1];
+  const body = req.postDataBuffer();
+  if (!boundary || !body) throw new Error("expected a multipart batch body");
+  const positions = new Map<string, number>();
+  const delimiter = Buffer.from(`--${boundary}`);
+  let at = body.indexOf(delimiter);
+  let files = 0;
+  while (at >= 0) {
+    const next = body.indexOf(delimiter, at + delimiter.length);
+    if (next < 0) break;
+    const part = body.subarray(at + delimiter.length + 2, next - 2);
+    const split = part.indexOf("\r\n\r\n");
+    const head = part.subarray(0, split).toString("utf8");
+    if (/filename="/.test(head)) {
+      positions.set(sha(part.subarray(split + 4)), files);
+      files += 1;
+    }
+    at = next;
+  }
+  return positions;
+}
+
+function result(verdict: "pass" | "review") {
+  const ok = { status: "pass", confidence: 0.9 };
+  return {
+    verdict,
+    imageQuality: "good",
+    fields: {},
+    governmentWarning: { ...ok, subscores: { text: ok, caps: ok, bold: ok, size: ok } },
+    extracted: {},
+    timings: { preprocess: 1, ocr: 1, vision: 1, matching: 1, total: 4 },
+    modelId: "fixture",
+    modelVersion: "1",
+    modeUsed: "default",
+    requiresHumanReview: false,
+    reviewReasons: [],
+  };
+}
+
+const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+/** SHA-256 of the bytes behind each table thumbnail, in row order. */
+async function thumbnailDigests(page: Page): Promise<Array<string | null>> {
+  return page.evaluate(async () => {
+    const table = document.querySelector('[aria-label="Batch results table"]')!;
+    const rows = [...table.querySelectorAll("tbody tr")];
+    return Promise.all(
+      rows.map(async (tr) => {
+        const img = tr.querySelector("img");
+        if (!img) return null;
+        const bytes = await (await fetch(img.src)).arrayBuffer();
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }),
+    );
+  });
+}
+
+for (const viewport of [
+  { width: 320, height: 740 },
+  { width: 1280, height: 900 },
+]) {
+  test(`twins keep their own previews after a stream reconnect at ${viewport.width}px`, async ({ page, request }) => {
+    test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+    await page.setViewportSize(viewport);
+
+    let positions = new Map<string, number>();
+    await page.route("**/api/verify/batch", async (route) => {
+      positions = uploadPositions(route.request());
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ batchId: "job-a", count: 3, pairingErrors: [], inline: false }),
+      });
+    });
+    const streamRequests: number[] = [];
+    await page.route("**/api/verify/batch/job-a/stream", async (route) => {
+      streamRequests.push(Date.now());
+      const red = positions.get(sha(RED));
+      const blue = positions.get(sha(BLUE));
+      const seal0 = { index: 0, filename: "seal.png", status: "done", result: result("pass") };
+      const seal1 = { index: 1, filename: "seal.png", status: "done", result: result("review") };
+      const rill = { index: 2, filename: "rill.png", status: "error", error: "fixture error" };
+      // First connection: fresh rows that name their uploads, then the body
+      // ends without `done`, so the browser reconnects on its own.
+      // Second connection: an older writer replays stored rows without
+      // `upload`, then finishes.
+      const body =
+        streamRequests.length === 1
+          ? "retry: 50\n\n" +
+            frame("start", { count: 3 }) +
+            frame("item", { ...seal0, upload: red }) +
+            frame("item", { ...seal1, upload: blue })
+          : frame("start", { count: 3 }) +
+            frame("item", seal0) +
+            frame("item", seal1) +
+            frame("item", rill) +
+            frame("done", { passed: 1, failed: 0, review: 1, errored: 1 });
+      await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body });
+    });
+
+    await page.goto("/");
+    await page.setInputFiles('input[type="file"]', FILES);
+    await page.getByRole("button", { name: /Verify batch|Verify all/i }).first().click();
+
+    await expect(page.getByText("3 / 3 complete · Done")).toBeVisible({ timeout: 15_000 });
+    expect(streamRequests.length).toBe(2);
+    expect(positions.get(sha(RED))).not.toBe(positions.get(sha(BLUE)));
+
+    // Row 0 shows the red twin, row 1 the blue twin. The unique rill.png
+    // row first arrived without provenance, so it gets no image, even
+    // though its filename is unique.
+    expect(await thumbnailDigests(page)).toEqual([sha(RED), sha(BLUE), null]);
+
+    // Detail views use the same resolver.
+    const rows = page.getByRole("region", { name: "Batch results table" }).locator("tbody tr");
+    for (const [i, expected] of [[0, sha(RED)], [1, sha(BLUE)]] as const) {
+      await rows.nth(i).getByRole("button", { name: "Open details for seal.png" }).last().click();
+      const src = await page.getByAltText(/submitted label|label preview/i).first().getAttribute("src");
+      const digest = await page.evaluate(async (url) => {
+        const bytes = await (await fetch(url!)).arrayBuffer();
+        const d = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }, src);
+      expect(digest).toBe(expected);
+      await page.getByRole("button", { name: "Close" }).click();
+    }
+    await page.screenshot({ path: `test-results/twins-reconnect-${viewport.width}.png`, fullPage: true });
+  });
+}
+
+test("Cancel retires the pasted batch manifest", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  await page.goto("/");
+  const images = FILES.filter((f) => f.mimeType === "image/png").slice(0, 2);
+  await page.setInputFiles('input[type="file"]', images);
+  const manifest = page.getByRole("textbox", { name: /Batch manifest/i });
+  if (!(await manifest.isVisible())) await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  await manifest.fill('[{"filename":"seal.png","brand_name":"Retired batch"}]');
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.setInputFiles('input[type="file"]', images);
+  const fresh = page.getByRole("textbox", { name: /Batch manifest/i });
+  if (!(await fresh.isVisible())) await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  await expect(fresh).toHaveValue("");
+});
+
+// ─── Real batch route: skipped images keep their upload and actual reason ──
+//
+// No stub here. The dev server runs without provider keys, so the one
+// valid row reaches the verifier and comes back as an error row; nothing
+// is billed. The notice must name each skipped image with its real reason.
+
+const ok = declared("Okra");
+const blankBrand = Buffer.from(JSON.stringify({ ...JSON.parse(declared("x").toString()), brand_name: "" }));
+
+for (const viewport of [
+  { width: 320, height: 740 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 900 },
+]) {
+  test(`automatic pairing names a matched-invalid image apart from an unmatched one at ${viewport.width}px`, async ({ page, request }) => {
+    test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await page.setInputFiles('input[type="file"]', [
+      { name: "clay.png", mimeType: "image/png", buffer: png(150, 90, 40) },
+      { name: "clay.json", mimeType: "application/json", buffer: blankBrand },
+      { name: "okra.png", mimeType: "image/png", buffer: png(40, 150, 90) },
+      { name: "okra.json", mimeType: "application/json", buffer: ok },
+      { name: "stray.png", mimeType: "image/png", buffer: png(90, 40, 150) },
+    ]);
+    const response = page.waitForResponse((r) => r.url().endsWith("/api/verify/batch") && r.request().method() === "POST");
+    await page.getByRole("button", { name: /Verify batch|Verify all/i }).first().click();
+    const body = (await (await response).json()) as {
+      pairing: { skippedImages: Array<{ image: string; upload: number; reason: string }> };
+      results: Array<{ filename: string; upload: number }>;
+    };
+    expect(body.pairing.skippedImages.map((x) => [x.image, x.upload, x.reason])).toEqual([
+      ["clay.png", 0, "matched-invalid"],
+      ["stray.png", 4, "unmatched"],
+    ]);
+    expect(body.results.map((r) => [r.filename, r.upload])).toEqual([["okra.png", 2]]);
+
+    const notice = page.getByRole("region", { name: "Images not verified" });
+    await expect(notice).toContainText("3 images submitted · 1 sent to the verifier · 2 not verified");
+    await expect(notice).toContainText(/clay\.png: Matched application clay\.json has invalid or missing fields/);
+    await expect(notice).toContainText("stray.png: no application document matches this filename.");
+    await expect(notice).not.toContainText("clay.png: no application document matches");
+    await page.screenshot({ path: `test-results/skipped-automatic-${viewport.width}.png`, fullPage: true });
+  });
+
+  test(`a pasted row that fails validation is not reported as unmatched at ${viewport.width}px`, async ({ page, request }) => {
+    test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await page.setInputFiles('input[type="file"]', [
+      { name: "clay.png", mimeType: "image/png", buffer: png(150, 90, 40) },
+      { name: "okra.png", mimeType: "image/png", buffer: png(40, 150, 90) },
+      { name: "stray.png", mimeType: "image/png", buffer: png(90, 40, 150) },
+    ]);
+    const base = JSON.parse(ok.toString()) as Record<string, unknown>;
+    const manifest = page.getByRole("textbox", { name: /Batch manifest/i });
+    if (!(await manifest.isVisible())) await page.getByText(/paste a CSV\/JSON manifest/i).click();
+    await manifest.fill(
+      JSON.stringify([
+        { filename: "CLAY.webp", ...base, brand_name: "" },
+        { filename: "okra.png", ...base },
+      ]),
+    );
+    const response = page.waitForResponse((r) => r.url().endsWith("/api/verify/batch") && r.request().method() === "POST");
+    await page.getByRole("button", { name: /Submit with pasted manifest/i }).click();
+    const body = (await (await response).json()) as {
+      pairing: { skippedImages: Array<{ image: string; upload: number; reason: string }> };
+    };
+    expect(body.pairing.skippedImages.map((x) => [x.image, x.upload, x.reason])).toEqual([
+      ["clay.png", 0, "matched-invalid"],
+      ["stray.png", 2, "unmatched"],
+    ]);
+
+    const notice = page.getByRole("region", { name: "Images not verified" });
+    await expect(notice).toContainText("3 images submitted · 1 sent to the verifier · 2 not verified");
+    await expect(notice).toContainText(/clay\.png: Manifest row 1 \(CLAY\.webp\): declared fields invalid \(brand_name/);
+    await expect(notice).toContainText("stray.png: no manifest row names this image.");
+    await expect(notice).not.toContainText("clay.png: no manifest row names this image");
+    await page.screenshot({ path: `test-results/skipped-pasted-${viewport.width}.png`, fullPage: true });
+  });
+}

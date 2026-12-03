@@ -699,7 +699,9 @@ export default function Home() {
   const [batchPreviews, setBatchPreviews] = useState<{
     byUpload: Array<string | undefined>;
     byFilename: Record<string, string>;
-  }>({ byUpload: [], byFilename: {} });
+    /** Whether each uploaded file part is an image. */
+    isImage: boolean[];
+  }>({ byUpload: [], byFilename: {}, isImage: [] });
   // Determinate-progress state for the batch flow. The bar accounts
   // for the three observable phases (upload, server-side pairing
   // through the four-stage pipeline, per-row verification) and uses
@@ -756,11 +758,13 @@ export default function Home() {
     // (json/csv/pdf/etc.) are skipped. Each URL is revoked when the
     // user leaves the batch-running stage via reset().
     const byUpload: Array<string | undefined> = [];
+    const isImage: boolean[] = [];
     const byFilename: Record<string, string> = {};
     const repeatedNames = new Set<string>();
     const imageRe = /\.(jpe?g|png|webp|heic|heif)$/i;
     for (const f of stage.files) {
       let url: string | undefined;
+      isImage.push(imageRe.test(f.name));
       if (imageRe.test(f.name)) {
         try {
           url = URL.createObjectURL(f);
@@ -777,7 +781,7 @@ export default function Home() {
     }
     // A repeated name cannot identify one upload, so only `byUpload` serves it.
     for (const name of repeatedNames) delete byFilename[name];
-    setBatchPreviews({ byUpload, byFilename });
+    setBatchPreviews({ byUpload, byFilename, isImage });
     const fd = new FormData();
     fd.append("manifest", manifest);
     for (const f of stage.files) fd.append(f.name, f);
@@ -902,9 +906,11 @@ export default function Home() {
         setStage({ kind: "batch-running", batchId: body.batchId, rows, report });
       } else {
         // Legacy SSE path (back-compat for local single-process dev).
+        // A count says nothing about which upload fills each row, so pending
+        // rows get neutral labels until the stream names them.
         const rows: BatchRow[] = Array.from({ length: body.count }, (_, i) => ({
           index: i,
-          filename: stage.files[i]?.name ?? `item-${i}`,
+          filename: `Label ${i + 1}`,
           status: "pending" as const,
         }));
         setStage({ kind: "batch-running", batchId: body.batchId, rows });
@@ -1033,8 +1039,13 @@ export default function Home() {
         // ignore
       }
     }
-    setBatchPreviews({ byUpload: [], byFilename: {} });
+    setBatchPreviews({ byUpload: [], byFilename: {}, isImage: [] });
     setBatchCompletionToast(null);
+    // Starting another review retires the pasted manifest and the last
+    // verdict announcement. An in-place retry never calls reset(), so it
+    // keeps the reviewer's edits.
+    setManifestText("");
+    setAnnouncement("");
     setStage({ kind: "idle" });
     setAppPrefill(null);
     setBgAppParse({ kind: "idle" });
@@ -1661,11 +1672,15 @@ export default function Home() {
             </div>
           )}
           <BatchView
+            // One component instance per job, so rows, detail selection,
+            // and preview bindings never carry into a replacement job.
+            key={stage.batchId}
             batchId={stage.batchId}
             rows={stage.rows}
             onDone={() => undefined}
             imagePreviewByFilename={batchPreviews.byFilename}
             imagePreviewByUpload={batchPreviews.byUpload}
+            uploadIsImage={batchPreviews.isImage}
             report={stage.report}
           />
         </>

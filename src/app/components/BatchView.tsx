@@ -53,6 +53,12 @@ interface BatchViewProps {
    * own images.
    */
   readonly imagePreviewByUpload?: ReadonlyArray<string | undefined>;
+  /**
+   * For each uploaded file part, whether it is an image. Lets the view
+   * reject a streamed `upload` that points at a document. Omitted when
+   * the local files are unknown (for example after a reload).
+   */
+  readonly uploadIsImage?: ReadonlyArray<boolean>;
   /** Submitted and skipped image counts from the pairing step. */
   readonly report?: BatchReport;
 }
@@ -118,13 +124,74 @@ function resolvePreviewUrl(
   return undefined;
 }
 
+/**
+ * One resolver for the table and the detail view. When the parent supplies
+ * upload-ordered previews, only a row's proven upload position selects an
+ * image. A filename never does: two uploads can share one, and a later
+ * selection can reuse it.
+ */
 function previewFor(
   row: BatchRow,
   byUpload: ReadonlyArray<string | undefined> | undefined,
   byFilename: Readonly<Record<string, string>> | undefined,
 ): string | undefined {
-  if (byUpload && row.upload !== undefined && row.upload >= 0) return byUpload[row.upload];
+  if (byUpload) return isUploadPosition(row.upload) ? byUpload[row.upload] : undefined;
   return resolvePreviewUrl(row.filename, byFilename);
+}
+
+/** A nonnegative safe integer, including 0. */
+function isUploadPosition(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** A row's preview binding within one job: a proven upload, or withheld. */
+type Binding = number | "quarantined";
+
+/**
+ * Seeds bindings from rows that already carry a valid upload position
+ * (the inline POST response). Count-only pending rows seed nothing.
+ */
+function seedBindings(rows: readonly BatchRow[]): Map<number, Binding> {
+  const bindings = new Map<number, Binding>();
+  for (const row of rows) {
+    if (isUploadPosition(row.upload)) bindings.set(row.index, row.upload);
+  }
+  return bindings;
+}
+
+/**
+ * Applies the upgrade contract (agents:t_93285c89) to one terminal event.
+ * Absent field: keep the earlier proven binding, if any. Matching field:
+ * keep it. First valid field: bind. Invalid or conflicting field: withhold
+ * the preview for the rest of this job; a later omission cannot restore it.
+ */
+function resolveBinding(
+  bindings: Map<number, Binding>,
+  index: number,
+  data: Record<string, unknown>,
+  invalidUpload: (upload: number) => boolean,
+): number | undefined {
+  const prior = bindings.get(index);
+  if (!Object.prototype.hasOwnProperty.call(data, "upload")) {
+    return typeof prior === "number" ? prior : undefined;
+  }
+  const upload = data.upload;
+  if (prior === "quarantined") return undefined;
+  const ownedElsewhere =
+    isUploadPosition(upload) &&
+    [...bindings].some(([other, bound]) => other !== index && bound === upload);
+  if (
+    !isUploadPosition(upload) ||
+    invalidUpload(upload) ||
+    ownedElsewhere ||
+    (prior !== undefined && prior !== upload)
+  ) {
+    bindings.set(index, "quarantined");
+    console.warn(`[batch] withheld the preview for row ${index}: the stream sent an upload position that conflicts with this job.`);
+    return undefined;
+  }
+  bindings.set(index, upload);
+  return upload;
 }
 
 export function BatchView({
@@ -133,6 +200,7 @@ export function BatchView({
   onDone,
   imagePreviewByFilename,
   imagePreviewByUpload,
+  uploadIsImage,
   report,
 }: BatchViewProps) {
   // Inline-batch detection (2026-05-13): if every row arrives already
@@ -146,7 +214,23 @@ export function BatchView({
   const [rows, setRows] = useState<BatchRow[]>(initialRows);
   const [done, setDone] = useState(allRowsTerminal);
   const [filter, setFilter] = useState<Filter>("all");
-  const [drilled, setDrilled] = useState<BatchRow | null>(null);
+  // Detail selection is a row identity, resolved against the current rows,
+  // so a replaced row never leaves a stale snapshot on screen.
+  const [drilledIndex, setDrilledIndex] = useState<number | null>(null);
+  const drilled = drilledIndex === null ? null : rows[drilledIndex] ?? null;
+  // Preview bindings belong to one job. A new batchId starts unbound;
+  // reconnecting the same job keeps them.
+  const bindingsRef = useRef<{ batchId: string; map: Map<number, Binding> }>({
+    batchId,
+    map: seedBindings(initialRows),
+  });
+  if (bindingsRef.current.batchId !== batchId) {
+    bindingsRef.current = { batchId, map: new Map() };
+  }
+  const skippedUploads = useMemo(
+    () => new Set((report?.skippedImages ?? []).map((x) => x.upload)),
+    [report],
+  );
   // SSE connection state. Surfaced as a banner so a user whose
   // network drops mid-batch sees an actionable "reconnect" affordance
   // rather than a silently-stalled progress bar.
@@ -170,28 +254,46 @@ export function BatchView({
   useEffect(() => {
     if (allRowsTerminal) return;
     const es = new EventSource(`/api/verify/batch/${batchId}/stream`);
+    // Captured when the connection opens. Every callback checks it, so a
+    // retired connection can never change this job's rows or state.
+    const bindings = bindingsRef.current.map;
     let closed = false;
+    const invalidUpload = (upload: number) =>
+      (imagePreviewByUpload !== undefined && upload >= imagePreviewByUpload.length) ||
+      (uploadIsImage !== undefined && uploadIsImage[upload] !== true) ||
+      skippedUploads.has(upload);
     es.addEventListener("item", (ev: MessageEvent<string>) => {
+      if (closed) return;
       setConnectionLost(false);
       const data = JSON.parse(ev.data) as {
         index: number;
         filename: string;
+        upload?: unknown;
         status: "done" | "error";
         result?: VerifyResponse;
         error?: string;
       };
+      if (!Number.isSafeInteger(data.index) || data.index < 0 || data.index >= initialRows.length) {
+        console.warn(`[batch] ignored a stream row outside this job: ${String(data.index)}.`);
+        return;
+      }
+      const upload = resolveBinding(bindings, data.index, data, invalidUpload);
       setRows((prev) => {
+        if (closed) return prev;
         const next = prev.slice();
+        // A repeated terminal event replaces its slot; it never appends.
         next[data.index] = data.status === "done"
           ? {
               index: data.index,
               filename: data.filename,
+              upload,
               status: "done",
               result: data.result!,
             }
           : {
               index: data.index,
               filename: data.filename,
+              upload,
               status: "error",
               error: data.error ?? "Unknown error",
             };
@@ -199,6 +301,7 @@ export function BatchView({
       });
     });
     es.addEventListener("done", (ev: MessageEvent<string>) => {
+      if (closed) return;
       closed = true;
       setDone(true);
       setConnectionLost(false);
@@ -363,7 +466,7 @@ export function BatchView({
               <Row
                 key={r.index}
                 row={r}
-                onOpen={() => setDrilled(r)}
+                onOpen={() => setDrilledIndex(r.index)}
                 previewUrl={previewFor(r, imagePreviewByUpload, imagePreviewByFilename)}
               />
             ))}
@@ -374,7 +477,7 @@ export function BatchView({
       {drilled && drilled.status === "done" && (
         <DrilldownPanel
           row={drilled}
-          onClose={() => setDrilled(null)}
+          onClose={() => setDrilledIndex(null)}
           previewUrl={
             previewFor(drilled, imagePreviewByUpload, imagePreviewByFilename) ?? ""
           }

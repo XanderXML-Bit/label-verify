@@ -203,11 +203,20 @@ export const POST = withRequestId(async (req) => {
   for (const [, value] of form.entries()) {
     if (value instanceof File) uploadIndex.set(value, uploadIndex.size);
   }
-  const itemUploads: number[] = [];
+  // Every accepted row carries its original upload position. A missing
+  // lookup means the intake map and the pairing disagree, which is a
+  // server bug, not a reason to guess a position.
+  function uploadOf(file: File): number {
+    const upload = uploadIndex.get(file);
+    if (upload === undefined) {
+      throw new Error(`Batch intake invariant failed: ${file.name} has no upload position.`);
+    }
+    return upload;
+  }
   const pairingErrors: string[] = [];
   const skippedImages: SkippedImage[] = [];
   function rejectMatchedImage(file: File, detail: string) {
-    skippedImages.push({ image: file.name, upload: uploadIndex.get(file)!, reason: "matched-invalid", detail });
+    skippedImages.push({ image: file.name, upload: uploadOf(file), reason: "matched-invalid", detail });
     pairingErrors.push(`${file.name}: ${detail}`);
   }
   // Non-fatal pairing notes — surfaces things like "scanned PDF was
@@ -310,10 +319,10 @@ export const POST = withRequestId(async (req) => {
         continue;
       }
       const buf = await readFileBytes(file);
-      itemUploads.push(uploadIndex.get(file) ?? -1);
       items.push({
         index: items.length,
         filename,
+        upload: uploadOf(file),
         imageBytes: buf,
         mime: file.type,
         declared: parsed.data,
@@ -322,7 +331,7 @@ export const POST = withRequestId(async (req) => {
     }
     const unnamedImages = imageFiles.filter((f) => !matchedImages.has(f));
     for (const file of unnamedImages) {
-      skippedImages.push({ image: file.name, upload: uploadIndex.get(file)!, reason: "unmatched" });
+      skippedImages.push({ image: file.name, upload: uploadOf(file), reason: "unmatched" });
     }
     pairing = {
       mode: "manifest",
@@ -658,7 +667,7 @@ export const POST = withRequestId(async (req) => {
     const stemPathApps = filesForStemPath.filter((f) => classifyFile(f) === "application");
     pairing.submittedImages = candidateImages.length;
     for (const img of pairResult.unpairedImages) {
-      const upload = uploadIndex.get(img)!;
+      const upload = uploadOf(img);
       if (!ambiguousImages.has(img)) {
         skippedImages.push({ image: img.name, upload, reason: "unmatched" });
       } else {
@@ -807,10 +816,10 @@ export const POST = withRequestId(async (req) => {
         );
       }
       const buf = await readFileBytes(imageFile);
-      itemUploads.push(uploadIndex.get(imageFile) ?? -1);
       items.push({
         index: items.length,
         filename: imageFile.name,
+        upload: uploadOf(imageFile),
         imageBytes: buf,
         mime: imageFile.type,
         declared: validated.data,
@@ -938,7 +947,7 @@ export const POST = withRequestId(async (req) => {
       return {
         index: item.index,
         filename: item.filename,
-        upload: itemUploads[item.index],
+        upload: item.upload,
         status: "done" as const,
         result: item.result,
       };
@@ -946,7 +955,7 @@ export const POST = withRequestId(async (req) => {
     return {
       index: item.index,
       filename: item.filename,
-      upload: itemUploads[item.index],
+      upload: item.upload,
       status: "error" as const,
       error: item.error ?? "Verification failed",
     };
