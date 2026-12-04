@@ -9,7 +9,7 @@ import { SingleResult } from "./components/SingleResult";
 import { ExtractionOnlyResult } from "./components/ExtractionOnlyResult";
 import { VerifyProgress } from "./components/VerifyProgress";
 import { ApiStatusBanner } from "./components/ApiStatusBanner";
-import { BatchView, type BatchReport, type BatchRow } from "./components/BatchView";
+import { BatchView, SkippedImages, type BatchReport, type BatchRow } from "./components/BatchView";
 import { BatchProgress, type BatchPhase } from "./components/BatchProgress";
 import { SampleAffordance } from "./components/SampleAffordance";
 // Wave-35 Track 1 #6 (audit cleanup): deleted the `ReviewQueuePanel`
@@ -39,9 +39,29 @@ import { partitionFolderResult } from "@/lib/folder-traversal";
 // status codes to friendlyError() the same way the fetch() path
 // did. Not exported — the catch site re-narrows.
 class HttpError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly report?: BatchReport) {
     super(message);
   }
+}
+
+type PairingResponse = {
+  pairing?: {
+    mode?: string;
+    submittedImages?: number;
+    skippedImages?: BatchReport["skippedImages"];
+  };
+  pairingErrors?: string[];
+};
+
+function batchReport(body: PairingResponse | null): BatchReport | undefined {
+  const pairing = body?.pairing;
+  if (pairing?.submittedImages === undefined) return undefined;
+  return {
+    submittedImages: pairing.submittedImages,
+    manifest: pairing.mode === "manifest",
+    skippedImages: pairing.skippedImages ?? [],
+    pairingErrors: body?.pairingErrors ?? [],
+  };
 }
 
 // Translate raw API error strings into plain-language copy a senior
@@ -160,6 +180,7 @@ type Stage =
        *  screen and shows a "ready to verify" summary instead. */
       autoPair: boolean;
       submitError?: string;
+      report?: BatchReport;
     }
   | {
       /** Reached when the user dropped / picked an application file
@@ -745,7 +766,7 @@ export default function Home() {
   // (image, declared-fields) pairs after manifest parse" error.
   // Pass `""` explicitly to force the auto-pair path.
   async function submitBatch(manifestOverride?: string) {
-    if (stage.kind !== "batch-pending") return;
+    if (stage.kind !== "batch-pending" || batchXhrRef.current) return;
     if (isOfflineDemoPage()) return blockOfflineUpload();
     const manifest = manifestOverride ?? manifestText;
     setBatchSubmitting(true);
@@ -761,11 +782,11 @@ export default function Home() {
     const isImage: boolean[] = [];
     const byFilename: Record<string, string> = {};
     const repeatedNames = new Set<string>();
-    const imageRe = /\.(jpe?g|png|webp|heic|heif)$/i;
     for (const f of stage.files) {
       let url: string | undefined;
-      isImage.push(imageRe.test(f.name));
-      if (imageRe.test(f.name)) {
+      const image = classifyFile(f) === "image";
+      isImage.push(image);
+      if (image) {
         try {
           url = URL.createObjectURL(f);
         } catch {
@@ -790,16 +811,13 @@ export default function Home() {
     // browser we care about). After upload completes the bar
     // estimates the remaining phases from elapsed time vs the
     // per-image P50 budget — see BatchProgress.
+    const xhr = new XMLHttpRequest();
+    batchXhrRef.current = xhr;
+    const isCurrent = () => batchXhrRef.current === xhr;
     try {
-      const body = await new Promise<{
+      const body = await new Promise<PairingResponse & {
         batchId: string;
         count: number;
-        pairingErrors?: string[];
-        pairing?: {
-          mode?: string;
-          submittedImages?: number;
-          skippedImages?: BatchReport["skippedImages"];
-        };
         inline?: boolean;
         /** Server-side worker concurrency for this batch (wave-34).
          *  Surfaced so the progress copy matches reality — used to be
@@ -821,44 +839,48 @@ export default function Home() {
           error?: string;
         }>;
       }>((resolveBody, rejectBody) => {
-        const xhr = new XMLHttpRequest();
-        batchXhrRef.current = xhr;
         xhr.open("POST", "/api/verify/batch");
         xhr.responseType = "json";
         xhr.upload.onprogress = (e: ProgressEvent): void => {
-          if (e.lengthComputable && e.total > 0) {
+          if (isCurrent() && e.lengthComputable && e.total > 0) {
             setBatchUploadFraction(e.loaded / e.total);
           }
         };
         xhr.upload.onload = (): void => {
+          if (!isCurrent()) return;
           // Upload bytes complete → server is now pairing + verifying.
           setBatchUploadFraction(1);
           setBatchPhase("pairing");
           // After ~2 s of pairing budget, switch to "verifying" so the
           // bar label matches reality even though we have no real
           // signal from the server about which phase it's in.
-          setTimeout(() => setBatchPhase("verifying"), 2_000);
+          setTimeout(() => {
+            if (isCurrent()) setBatchPhase("verifying");
+          }, 2_000);
         };
         xhr.onload = (): void => {
-          setBatchPhase("finalising");
+          if (isCurrent()) setBatchPhase("finalising");
           if (xhr.status >= 200 && xhr.status < 300) {
-            const parsed =
-              typeof xhr.response === "object" && xhr.response !== null
-                ? xhr.response
-                : JSON.parse(xhr.responseText);
-            resolveBody(parsed);
+            if (xhr.response && typeof xhr.response === "object") {
+              resolveBody(xhr.response);
+            } else {
+              rejectBody(new Error("The server did not return batch results. Try again."));
+            }
           } else {
             const err =
               (xhr.response && (xhr.response as { error?: string }).error) ??
               `HTTP ${xhr.status}`;
-            rejectBody(new HttpError(err, xhr.status));
+            rejectBody(new HttpError(err, xhr.status, batchReport(xhr.response)));
           }
         };
+        xhr.onabort = () => rejectBody(new DOMException("Batch upload cancelled.", "AbortError"));
         xhr.onerror = (): void => {
           rejectBody(new Error("Network error during batch upload."));
         };
         xhr.send(fd);
       });
+      if (!isCurrent()) return;
+      const report = batchReport(body);
       if (body.concurrency && body.concurrency > 0) {
         setBatchConcurrency(body.concurrency);
       }
@@ -881,15 +903,6 @@ export default function Home() {
                 error: r.error ?? "Verification failed",
               },
         );
-        const report: BatchReport | undefined =
-          body.pairing?.submittedImages !== undefined
-            ? {
-                submittedImages: body.pairing.submittedImages,
-                manifest: body.pairing.mode === "manifest",
-                skippedImages: body.pairing.skippedImages ?? [],
-                pairingErrors: body.pairingErrors ?? [],
-              }
-            : undefined;
         // Surface a completion toast (wave-34 audit #8). The previous
         // `onDone={() => undefined}` threw away the server's summary —
         // reviewers got no signal that a 47-image batch was actually
@@ -913,20 +926,24 @@ export default function Home() {
           filename: `Label ${i + 1}`,
           status: "pending" as const,
         }));
-        setStage({ kind: "batch-running", batchId: body.batchId, rows });
+        setStage({ kind: "batch-running", batchId: body.batchId, rows, report });
       }
-      setBatchSubmitting(false);
-      setBatchPhase("idle");
     } catch (e) {
-      const httpStatus = e instanceof HttpError ? e.status : undefined;
+      if (!isCurrent()) return;
+      const httpError = e instanceof HttpError ? e : undefined;
       setStage({
         kind: "batch-pending",
         files: stage.files,
         autoPair: stage.autoPair,
-        submitError: friendlyError((e as Error).message, httpStatus),
+        submitError: friendlyError((e as Error).message, httpError?.status),
+        report: httpError?.report,
       });
-      setBatchSubmitting(false);
-      setBatchPhase("idle");
+    } finally {
+      if (isCurrent()) {
+        batchXhrRef.current = null;
+        setBatchSubmitting(false);
+        setBatchPhase("idle");
+      }
     }
   }
 
@@ -1005,13 +1022,9 @@ export default function Home() {
   // (which lets the user keep their staged files + manifest so they
   // can edit and retry without re-uploading).
   function cancelBatchInFlight() {
-    try {
-      batchXhrRef.current?.abort();
-    } catch {
-      // ignore — xhr.abort() can throw if the request has already
-      // completed in the same tick.
-    }
+    const xhr = batchXhrRef.current;
     batchXhrRef.current = null;
+    xhr?.abort();
     setBatchSubmitting(false);
     setBatchPhase("idle");
   }
@@ -1025,6 +1038,7 @@ export default function Home() {
   }
 
   function reset() {
+    cancelBatchInFlight();
     setOfflineUploadBlocked(false);
     revokeIfPreview(stage);
     focusHeadingOnIdleRef.current = true;
@@ -1434,6 +1448,7 @@ export default function Home() {
                 >
                   <p className="font-semibold">Batch upload failed</p>
                   <p className="mt-0.5">{stage.submitError}</p>
+                  {stage.report && <SkippedImages report={stage.report} verified={0} />}
                 </div>
               )}
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1578,6 +1593,7 @@ export default function Home() {
               >
                 <p className="font-semibold">Batch upload failed</p>
                 <p className="mt-0.5">{stage.submitError}</p>
+                {stage.report && <SkippedImages report={stage.report} verified={0} />}
               </div>
             )}
             {/* Replace a rejected selection without clearing the pasted manifest. */}

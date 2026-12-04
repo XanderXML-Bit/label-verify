@@ -145,7 +145,7 @@ function isUploadPosition(value: unknown): value is number {
 }
 
 /** A row's preview binding within one job: a proven upload, or withheld. */
-type Binding = number | "quarantined";
+type Binding = { upload?: number; quarantined?: boolean };
 
 /**
  * Seeds bindings from rows that already carry a valid upload position
@@ -154,16 +154,15 @@ type Binding = number | "quarantined";
 function seedBindings(rows: readonly BatchRow[]): Map<number, Binding> {
   const bindings = new Map<number, Binding>();
   for (const row of rows) {
-    if (isUploadPosition(row.upload)) bindings.set(row.index, row.upload);
+    if (isUploadPosition(row.upload)) bindings.set(row.index, { upload: row.upload });
   }
   return bindings;
 }
 
 /**
- * Applies the upgrade contract (agents:t_93285c89) to one terminal event.
  * Absent field: keep the earlier proven binding, if any. Matching field:
  * keep it. First valid field: bind. Invalid or conflicting field: withhold
- * the preview for the rest of this job; a later omission cannot restore it.
+ * the preview for the rest of this job, but keep the original upload reserved.
  */
 function resolveBinding(
   bindings: Map<number, Binding>,
@@ -172,25 +171,25 @@ function resolveBinding(
   invalidUpload: (upload: number) => boolean,
 ): number | undefined {
   const prior = bindings.get(index);
+  if (prior?.quarantined) return undefined;
   if (!Object.prototype.hasOwnProperty.call(data, "upload")) {
-    return typeof prior === "number" ? prior : undefined;
+    return prior?.upload;
   }
   const upload = data.upload;
-  if (prior === "quarantined") return undefined;
   const ownedElsewhere =
     isUploadPosition(upload) &&
-    [...bindings].some(([other, bound]) => other !== index && bound === upload);
+    [...bindings].some(([other, bound]) => other !== index && bound.upload === upload);
   if (
     !isUploadPosition(upload) ||
     invalidUpload(upload) ||
     ownedElsewhere ||
-    (prior !== undefined && prior !== upload)
+    (prior?.upload !== undefined && prior.upload !== upload)
   ) {
-    bindings.set(index, "quarantined");
+    bindings.set(index, { upload: prior?.upload, quarantined: true });
     console.warn(`[batch] withheld the preview for row ${index}: the stream sent an upload position that conflicts with this job.`);
     return undefined;
   }
-  bindings.set(index, upload);
+  bindings.set(index, { upload });
   return upload;
 }
 
@@ -704,7 +703,7 @@ function Row({
 
 // Names every submitted image that did not reach the verifier, so a partial
 // batch never reads as complete.
-function SkippedImages({
+export function SkippedImages({
   report,
   verified,
 }: {

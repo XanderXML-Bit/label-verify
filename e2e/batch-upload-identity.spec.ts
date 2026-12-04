@@ -12,8 +12,7 @@ test.beforeEach(async ({ page }) => {
 
 // ─── E2E: same-name twins keep their own previews across a reconnect ───────
 //
-// Upgrade contract agents:t_93285c89 and composition decision
-// agents:t_bb73fd39. The batch POST and its stream are stubbed so the
+// The batch POST and its stream are stubbed so the
 // browser's own EventSource reconnect can be scripted. The stream names
 // upload positions read from the multipart body the page actually sent,
 // so each expected preview is tied to real upload bytes, not to a filename.
@@ -345,3 +344,139 @@ for (const viewport of [
     await page.screenshot({ path: `test-results/skipped-pasted-${viewport.width}.png`, fullPage: true });
   });
 }
+
+test("closed pasted session cannot replace newly staged batch", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  await page.addInitScript(() => {
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, body) {
+      if (body instanceof FormData && body.has("manifest")) {
+        this.addEventListener("loadend", () => {
+          document.documentElement.dataset.batchSettled = String(this.status);
+        }, { once: true });
+      }
+      send.call(this, body);
+    };
+  });
+  let release!: () => void;
+  const wait = new Promise<void>(r => {release = r});
+  let received!: () => void;
+  const reached = new Promise<void>(r => {received = r});
+  await page.route("**/api/verify/batch", async route => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    received(); await wait;
+    await route.fulfill({response});
+  });
+  const img = (name:string, buffer:Buffer) => ({name,mimeType:"image/png",buffer});
+  const input = page.locator('input[type="file"]').first();
+  await page.goto("/");
+  await input.setInputFiles([img("earlier.png", RED), img("other.png", BLUE)]);
+  await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  const manifest = page.getByRole("textbox", {name:/Batch manifest/i});
+  await manifest.fill(JSON.stringify([{...JSON.parse(ok.toString()),filename:"earlier.png"}]));
+  await page.getByRole("button", {name:/Submit with pasted manifest/i}).click();
+  await reached;
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await input.setInputFiles([img("current.png", GREEN), img("second.png", ORPHAN)]);
+  await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  await expect(manifest).toHaveValue("");
+  await manifest.fill("current reviewer edit");
+  release();
+  await expect(page.locator("html")).toHaveAttribute("data-batch-settled", /^(0|200)$/);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(page.getByRole("row").filter({ hasText: "earlier.png" })).toHaveCount(0);
+  await expect(manifest).toHaveValue("current reviewer edit");
+});
+
+test("pairing report reaches the streamed result view", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  let positions: Map<string,number>;
+  await page.route("**/api/verify/batch", async route => {
+    positions = uploadPositions(route.request());
+    await route.fulfill({json:{batchId:"review",count:1,inline:false,
+      pairing:{submittedImages:2,mode:"auto-stem",skippedImages:[
+        {image:"orphan.png",upload:positions.get(sha(ORPHAN)),reason:"unmatched"}]}}});
+  });
+  await page.route("**/api/verify/batch/review/stream", route => route.fulfill({
+    contentType:"text/event-stream",body:frame("item",{index:0,filename:"seal.png",status:"done",
+      result:result("pass"),upload:positions.get(sha(ORPHAN))})+frame("done",{passed:1,failed:0,review:0,errored:0})}));
+  await page.goto("/");
+  await page.setInputFiles('input[type="file"]', [FILES[0],FILES[1],FILES[2]]);
+  await page.getByRole("button",{name:/Verify batch/i}).first().click();
+  await expect(page.getByText("1 / 1 complete · Done")).toBeVisible();
+  const digests = await thumbnailDigests(page);
+  expect(digests).toEqual([null]);
+});
+
+test("an all-rejected manifest explains the row and retains the edits", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  await page.goto("/");
+  await page.setInputFiles('input[type="file"]', [{name:"clay.png",mimeType:"image/png",buffer:CLAY},
+    {name:"stray.png",mimeType:"image/png",buffer:STRAY}]);
+  await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  const manifest = page.getByRole("textbox",{name:/Batch manifest/i});
+  const invalid=JSON.stringify([{...JSON.parse(blankBrand.toString()),filename:"CLAY.webp"}]);
+  await manifest.fill(invalid);
+  const sent = page.waitForResponse(r=>r.url().endsWith("/api/verify/batch"));
+  await page.getByRole("button",{name:/Submit with pasted manifest/i}).click();
+  const response=await sent;
+  expect(response.status()).toBe(400);
+  const body=await response.json();
+  expect(body.pairing.skippedImages).toHaveLength(2);
+  await expect(manifest).toHaveValue(invalid);
+  const alert=page.getByRole("alert").filter({hasText:"Batch upload failed"});
+  await expect(alert).toBeVisible();
+  const alertText=await alert.innerText();
+  const fixed=JSON.stringify([{...JSON.parse(ok.toString()),filename:"CLAY.webp"}]);
+  await manifest.fill(fixed);
+  const second = page.waitForResponse(r=>r.url().endsWith("/api/verify/batch"));
+  await page.getByRole("button",{name:/Submit with pasted manifest/i}).click();
+  expect((await second).status()).toBe(200);
+  expect(alertText).toMatch(/clay\.png[^\n]*brand_name/i);
+  expect(alertText).toMatch(/stray\.png[^\n]*no manifest row/i);
+});
+
+test("a conflict cannot release the first twin's upload to another row", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  let positions: Map<string,number>;
+  await page.route("**/api/verify/batch", async route => {
+    positions=uploadPositions(route.request());
+    await route.fulfill({json:{inline:false, count:2, batchId:"duplicate"}});
+  });
+  await page.route("**/api/verify/batch/duplicate/stream", route => {
+    const row = {filename:"seal.png",status:"done",result:result("pass")};
+    const red=positions.get(sha(RED)), blue=positions.get(sha(BLUE));
+    return route.fulfill({contentType:"text/event-stream",body:
+      frame("item",{...row,index:0,upload:red})+frame("item",{...row,index:0,upload:blue})+
+      frame("item",{...row,index:1,upload:red})+frame("done",{passed:2,failed:0,review:0,errored:0})});
+  });
+  await page.goto("/");
+  await page.setInputFiles('input[type="file"]', [FILES[0],FILES[1],FILES[3]]);
+  await page.getByRole("button",{name:/Verify batch/i}).first().click();
+  await expect(page.getByText("2 / 2 complete · Done")).toBeVisible();
+  const digests=await thumbnailDigests(page);
+  expect(digests).toEqual([null,null]);
+});
+
+test("accepted PNG with a MIME type and no extension keeps its preview", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  await page.goto("/");
+  await page.setInputFiles('input[type="file"]', [
+    {name:"okra",mimeType:"image/png",buffer:OKRA},
+    {name:"okra.json",mimeType:"application/json",buffer:ok},
+    {name:"clay.png",mimeType:"image/png",buffer:CLAY},
+    {name:"clay.json",mimeType:"application/json",buffer:ok}
+  ]);
+  const response = page.waitForResponse(r=>r.url().endsWith("/api/verify/batch"));
+  await page.getByRole("button",{name:/Verify batch/i}).first().click();
+  const res=await response; expect(res.status()).toBe(200);
+  const body=await res.json();
+  expect(body.results.length).toBe(2);
+  await expect(page.getByText("2 / 2 complete · Done")).toBeVisible();
+  const digests=await thumbnailDigests(page);
+  const i = body.results.findIndex((row: { filename: string }) => row.filename === "okra");
+  expect(i).toBeGreaterThanOrEqual(0);
+  expect(digests[1 - i]).toBe(sha(CLAY));
+  expect(digests[i]).toBe(sha(OKRA));
+});

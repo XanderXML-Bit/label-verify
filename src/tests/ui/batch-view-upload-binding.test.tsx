@@ -1,5 +1,5 @@
 // Upload identity across stream replacement and reconnect
-// (upgrade contract agents:t_93285c89, composition decision agents:t_bb73fd39).
+
 //
 // Job A uploads `0 seal.json`, `1 seal.png`, `2 orphan.png`, `3 seal.png`,
 // `4 rill.json`, `5 rill.png`. Upload 2 is skipped. Output row 1 owns
