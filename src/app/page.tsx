@@ -1609,6 +1609,19 @@ export default function Home() {
             uploadIsImage={batchPreviews.isImage}
             report={stage.report}
           />
+          {stage.rows.length > 0 &&
+            stage.rows.every((row) => row.status === "done" || row.status === "error") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setManifestText("");
+                  reset();
+                }}
+                className="min-h-[44px] rounded-md border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200"
+              >
+                New batch
+              </button>
+            )}
         </>
       )}
     </div>
