@@ -9,7 +9,7 @@ import { SingleResult } from "./components/SingleResult";
 import { ExtractionOnlyResult } from "./components/ExtractionOnlyResult";
 import { VerifyProgress } from "./components/VerifyProgress";
 import { ApiStatusBanner } from "./components/ApiStatusBanner";
-import { BatchView, type BatchRow } from "./components/BatchView";
+import { BatchView, SkippedImages, type BatchReport, type BatchRow } from "./components/BatchView";
 import { BatchProgress, type BatchPhase } from "./components/BatchProgress";
 import { SampleAffordance } from "./components/SampleAffordance";
 // Wave-35 Track 1 #6 (audit cleanup): deleted the `ReviewQueuePanel`
@@ -22,7 +22,7 @@ import { SampleAffordance } from "./components/SampleAffordance";
 // by `api-queue-resolve.test.ts` + `api-queue-auth.test.ts`.
 import {
   ApplicationUpload,
-  type ApplicationParsePayload,
+  useApplicationUpload,
 } from "./components/ApplicationUpload";
 import type { Sample } from "@/lib/samples";
 import {
@@ -39,9 +39,29 @@ import { partitionFolderResult } from "@/lib/folder-traversal";
 // status codes to friendlyError() the same way the fetch() path
 // did. Not exported — the catch site re-narrows.
 class HttpError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly report?: BatchReport) {
     super(message);
   }
+}
+
+type PairingResponse = {
+  pairing?: {
+    mode?: string;
+    submittedImages?: number;
+    skippedImages?: BatchReport["skippedImages"];
+  };
+  pairingErrors?: string[];
+};
+
+function batchReport(body: PairingResponse | null): BatchReport | undefined {
+  const pairing = body?.pairing;
+  if (pairing?.submittedImages === undefined) return undefined;
+  return {
+    submittedImages: pairing.submittedImages,
+    manifest: pairing.mode === "manifest",
+    skippedImages: pairing.skippedImages ?? [],
+    pairingErrors: body?.pairingErrors ?? [],
+  };
 }
 
 // Translate raw API error strings into plain-language copy a senior
@@ -160,6 +180,7 @@ type Stage =
        *  screen and shows a "ready to verify" summary instead. */
       autoPair: boolean;
       submitError?: string;
+      report?: BatchReport;
     }
   | {
       /** Reached when the user dropped / picked an application file
@@ -177,32 +198,13 @@ type Stage =
        *  didn't silently throw their other files on the floor. */
       ignored: readonly string[];
     }
-  | { kind: "batch-running"; batchId: string; rows: BatchRow[] };
+  | { kind: "batch-running"; batchId: string; rows: BatchRow[]; report?: BatchReport };
 
 export default function Home() {
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [manifestText, setManifestText] = useState("");
-  // Parsed application payload, used to prefill DeclaredForm. The
-  // monotonic `version` counter is appended to the form key so the
-  // controlled inputs re-initialise when a new file lands.
-  const [appPrefill, setAppPrefill] = useState<{
-    fields: ApplicationParsePayload["fields"];
-    source: ApplicationParsePayload["source"];
-    filename: string;
-    version: number;
-  } | null>(null);
-
-  // Background-parse status for the unified drop flow. When the user
-  // drops an image + an application file together, parseAppInBackground
-  // fires the parse asynchronously; the form opens immediately so the
-  // user can start filling manually if they prefer. This state lets us
-  // surface a "Parsing <filename>…" indicator next to the form so the
-  // user knows the fields will populate in a moment.
-  const [bgAppParse, setBgAppParse] = useState<
-    | { kind: "idle" }
-    | { kind: "parsing"; filename: string }
-    | { kind: "failed"; filename: string }
-  >({ kind: "idle" });
+  const [appPrefill, setAppPrefill] = useState<Partial<DeclaredFields>>();
+  const application = useApplicationUpload(setAppPrefill);
   // Names of extra application files the user dropped that we ignored
   // (1 image + N apps where N > 1 — we keep the stem-matched one and
   // drop the rest). UI audit blocker #2: previously this only went to
@@ -314,6 +316,12 @@ export default function Home() {
     // the helper consistent and gives us free dedupe parity with
     // the folder-pick flow.
     const { images, apps, ignored } = partitionFolderResult(files, classifyFile);
+    if (images.length !== 1 || apps.length === 0) application.clear();
+    // The pasted manifest belongs to one batch. A selection that leaves
+    // batch mode retires it, so a later batch never sends rows the
+    // reviewer last saw for different files. A replacement that stays
+    // in batch mode keeps it so the reviewer can fix and resubmit.
+    if (images.length < 2) setManifestText("");
 
     // Zero images: branch on whether we got application files.
     //   - 0 images + ≥1 apps → apps-only-pending stage so the user
@@ -368,12 +376,8 @@ export default function Home() {
         // image; else just take the first.
         const matched =
           apps.find((a) => stemMatches(a.name, img.name)) ?? apps[0]!;
-        // Pass the image filename so the parser can pick the matching
-        // row out of a multi-row manifest (filename-keyed JSON object,
-        // `filename`-column CSV). Without this context, a 12-row
-        // manifest dropped alongside one image would parse as the
-        // whole manifest flattened into garbage column names.
-        void parseAppInBackground(matched, img.name);
+        // The parser needs the image filename to select its manifest row.
+        void application.parse(matched, img.name, "drop");
         if (apps.length > 1) {
           // Surface the discarded apps to BOTH the developer console
           // (full provenance) AND the form UI (so the reviewer sees
@@ -442,50 +446,11 @@ export default function Home() {
             ? stage.apps
             : [];
     const merged = mergeFilesForRestage(existing, newFiles);
+    // Every picked file is already staged (for example, the same image
+    // picked again). Restaging would clear the imported manifest and
+    // the reviewer's edits for no change, so keep the current stage.
+    if (existing.length > 0 && merged.length === mergeFilesForRestage(existing, []).length) return;
     handleFiles(merged);
-  }
-
-  /** Parse an application file via /api/application/parse and feed the
-   *  result into the existing pre-fill state. Surfaces a `bgAppParse`
-   *  status the form panel can render as a "Parsing …" pill so the
-   *  user knows fields will land in a moment. Failures degrade
-   *  silently — the reviewer can still fill the form manually.
-   *
-   *  When `imageFilename` is supplied (single-image flow with a
-   *  multi-row manifest, batch flow), the route can pick the row
-   *  matching that filename out of a filename-keyed or `filename`-
-   *  column manifest instead of treating the whole file as a single
-   *  record. */
-  async function parseAppInBackground(file: File, imageFilename?: string) {
-    if (isOfflineDemoPage()) return; // never upload in the offline demo
-    setBgAppParse({ kind: "parsing", filename: file.name });
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      if (imageFilename) fd.append("imageFilename", imageFilename);
-      const res = await fetch("/api/application/parse", { method: "POST", body: fd });
-      if (!res.ok) {
-        setBgAppParse({ kind: "failed", filename: file.name });
-        return;
-      }
-      const body = (await res.json()) as ApplicationParsePayload & {
-        fields?: Partial<DeclaredFields>;
-      };
-      if (body.fields) {
-        handleApplicationParsed({
-          fields: body.fields,
-          source: body.source,
-          filename: file.name,
-          warnings: body.warnings ?? [],
-          confidence: body.confidence,
-        });
-        setBgAppParse({ kind: "idle" });
-      } else {
-        setBgAppParse({ kind: "failed", filename: file.name });
-      }
-    } catch {
-      setBgAppParse({ kind: "failed", filename: file.name });
-    }
   }
 
   /** True if two filenames share the same stem (case-insensitive). */
@@ -691,14 +656,17 @@ export default function Home() {
   const batchXhrRef = useRef<XMLHttpRequest | null>(null);
 
   const [batchSubmitting, setBatchSubmitting] = useState(false);
-  // filename → blob: URL map built at submit time so the BatchView
-  // can show a thumbnail per row and the drilldown panel can render
-  // the actual image the operator uploaded. State is cleared (and
-  // each URL revoked) when the user leaves the batch-running stage
-  // via reset() — see revokeIfPreview-equivalent below.
-  const [batchPreviewByFilename, setBatchPreviewByFilename] = useState<
-    Record<string, string>
-  >({});
+  // blob: URLs built at submit time so the BatchView can show a
+  // thumbnail per row and the drilldown panel can render the image the
+  // operator uploaded. `byUpload` follows the order of the uploaded file
+  // parts, which the server echoes on each row. `byFilename` holds only
+  // names that are unique in the upload. Each URL is revoked in reset().
+  const [batchPreviews, setBatchPreviews] = useState<{
+    byUpload: Array<string | undefined>;
+    byFilename: Record<string, string>;
+    /** Whether each uploaded file part is an image. */
+    isImage: boolean[];
+  }>({ byUpload: [], byFilename: {}, isImage: [] });
   // Determinate-progress state for the batch flow. The bar accounts
   // for the three observable phases (upload, server-side pairing
   // through the four-stage pipeline, per-row verification) and uses
@@ -742,7 +710,7 @@ export default function Home() {
   // (image, declared-fields) pairs after manifest parse" error.
   // Pass `""` explicitly to force the auto-pair path.
   async function submitBatch(manifestOverride?: string) {
-    if (stage.kind !== "batch-pending") return;
+    if (stage.kind !== "batch-pending" || batchXhrRef.current) return;
     if (isOfflineDemoPage()) return blockOfflineUpload();
     const manifest = manifestOverride ?? manifestText;
     setBatchSubmitting(true);
@@ -754,20 +722,31 @@ export default function Home() {
     // files (jpg/png/webp/heic) get a preview URL; application files
     // (json/csv/pdf/etc.) are skipped. Each URL is revoked when the
     // user leaves the batch-running stage via reset().
-    const previewMap: Record<string, string> = {};
-    const imageRe = /\.(jpe?g|png|webp|heic|heif)$/i;
+    const byUpload: Array<string | undefined> = [];
+    const isImage: boolean[] = [];
+    const byFilename: Record<string, string> = {};
+    const repeatedNames = new Set<string>();
     for (const f of stage.files) {
-      if (imageRe.test(f.name)) {
+      let url: string | undefined;
+      const image = classifyFile(f) === "image";
+      isImage.push(image);
+      if (image) {
         try {
-          previewMap[f.name] = URL.createObjectURL(f);
+          url = URL.createObjectURL(f);
         } catch {
           // Defensive: createObjectURL on a freshly-uploaded File
           // shouldn't throw in any supported browser, but if it does
           // we just fall back to the placeholder thumbnail.
         }
       }
+      byUpload.push(url);
+      if (!url) continue;
+      if (f.name in byFilename) repeatedNames.add(f.name);
+      byFilename[f.name] = url;
     }
-    setBatchPreviewByFilename(previewMap);
+    // A repeated name cannot identify one upload, so only `byUpload` serves it.
+    for (const name of repeatedNames) delete byFilename[name];
+    setBatchPreviews({ byUpload, byFilename, isImage });
     const fd = new FormData();
     fd.append("manifest", manifest);
     for (const f of stage.files) fd.append(f.name, f);
@@ -776,11 +755,13 @@ export default function Home() {
     // browser we care about). After upload completes the bar
     // estimates the remaining phases from elapsed time vs the
     // per-image P50 budget — see BatchProgress.
+    const xhr = new XMLHttpRequest();
+    batchXhrRef.current = xhr;
+    const isCurrent = () => batchXhrRef.current === xhr;
     try {
-      const body = await new Promise<{
+      const body = await new Promise<PairingResponse & {
         batchId: string;
         count: number;
-        pairingErrors?: string[];
         inline?: boolean;
         /** Server-side worker concurrency for this batch (wave-34).
          *  Surfaced so the progress copy matches reality — used to be
@@ -796,49 +777,54 @@ export default function Home() {
         results?: Array<{
           index: number;
           filename: string;
+          upload?: number;
           status: "done" | "error";
           result?: VerifyResponse;
           error?: string;
         }>;
       }>((resolveBody, rejectBody) => {
-        const xhr = new XMLHttpRequest();
-        batchXhrRef.current = xhr;
         xhr.open("POST", "/api/verify/batch");
         xhr.responseType = "json";
         xhr.upload.onprogress = (e: ProgressEvent): void => {
-          if (e.lengthComputable && e.total > 0) {
+          if (isCurrent() && e.lengthComputable && e.total > 0) {
             setBatchUploadFraction(e.loaded / e.total);
           }
         };
         xhr.upload.onload = (): void => {
+          if (!isCurrent()) return;
           // Upload bytes complete → server is now pairing + verifying.
           setBatchUploadFraction(1);
           setBatchPhase("pairing");
           // After ~2 s of pairing budget, switch to "verifying" so the
           // bar label matches reality even though we have no real
           // signal from the server about which phase it's in.
-          setTimeout(() => setBatchPhase("verifying"), 2_000);
+          setTimeout(() => {
+            if (isCurrent()) setBatchPhase("verifying");
+          }, 2_000);
         };
         xhr.onload = (): void => {
-          setBatchPhase("finalising");
+          if (isCurrent()) setBatchPhase("finalising");
           if (xhr.status >= 200 && xhr.status < 300) {
-            const parsed =
-              typeof xhr.response === "object" && xhr.response !== null
-                ? xhr.response
-                : JSON.parse(xhr.responseText);
-            resolveBody(parsed);
+            if (xhr.response && typeof xhr.response === "object") {
+              resolveBody(xhr.response);
+            } else {
+              rejectBody(new Error("The server did not return batch results. Try again."));
+            }
           } else {
             const err =
               (xhr.response && (xhr.response as { error?: string }).error) ??
               `HTTP ${xhr.status}`;
-            rejectBody(new HttpError(err, xhr.status));
+            rejectBody(new HttpError(err, xhr.status, batchReport(xhr.response)));
           }
         };
+        xhr.onabort = () => rejectBody(new DOMException("Batch upload cancelled.", "AbortError"));
         xhr.onerror = (): void => {
           rejectBody(new Error("Network error during batch upload."));
         };
         xhr.send(fd);
       });
+      if (!isCurrent()) return;
+      const report = batchReport(body);
       if (body.concurrency && body.concurrency > 0) {
         setBatchConcurrency(body.concurrency);
       }
@@ -849,12 +835,14 @@ export default function Home() {
             ? {
                 index: r.index,
                 filename: r.filename,
+                upload: r.upload,
                 status: "done" as const,
                 result: r.result,
               }
             : {
                 index: r.index,
                 filename: r.filename,
+                upload: r.upload,
                 status: "error" as const,
                 error: r.error ?? "Verification failed",
               },
@@ -872,28 +860,34 @@ export default function Home() {
           const errored = rows.filter((r) => r.status === "error").length;
           setBatchCompletionToast({ passed, failed, review, errored });
         }
-        setStage({ kind: "batch-running", batchId: body.batchId, rows });
+        setStage({ kind: "batch-running", batchId: body.batchId, rows, report });
       } else {
         // Legacy SSE path (back-compat for local single-process dev).
+        // A count says nothing about which upload fills each row, so pending
+        // rows get neutral labels until the stream names them.
         const rows: BatchRow[] = Array.from({ length: body.count }, (_, i) => ({
           index: i,
-          filename: stage.files[i]?.name ?? `item-${i}`,
+          filename: `Label ${i + 1}`,
           status: "pending" as const,
         }));
-        setStage({ kind: "batch-running", batchId: body.batchId, rows });
+        setStage({ kind: "batch-running", batchId: body.batchId, rows, report });
       }
-      setBatchSubmitting(false);
-      setBatchPhase("idle");
     } catch (e) {
-      const httpStatus = e instanceof HttpError ? e.status : undefined;
+      if (!isCurrent()) return;
+      const httpError = e instanceof HttpError ? e : undefined;
       setStage({
         kind: "batch-pending",
         files: stage.files,
         autoPair: stage.autoPair,
-        submitError: friendlyError((e as Error).message, httpStatus),
+        submitError: friendlyError((e as Error).message, httpError?.status),
+        report: httpError?.report,
       });
-      setBatchSubmitting(false);
-      setBatchPhase("idle");
+    } finally {
+      if (isCurrent()) {
+        batchXhrRef.current = null;
+        setBatchSubmitting(false);
+        setBatchPhase("idle");
+      }
     }
   }
 
@@ -920,12 +914,12 @@ export default function Home() {
           ? e.country_of_origin.value
           : undefined,
     };
-    setAppPrefill((prev) => ({
-      fields,
-      source: "image-vision",
-      filename: stage.file.name,
-      version: (prev?.version ?? 0) + 1,
-    }));
+    // The label reading replaces any manifest. Abort a pending parse and
+    // drop the old document status first, so a late reply cannot
+    // overwrite these fields and the upload panel cannot name a stale
+    // source. clear() empties the prefill; the next line refills it.
+    application.clear();
+    setAppPrefill(fields);
     setStage({
       kind: "single-pending",
       file: stage.file,
@@ -972,13 +966,9 @@ export default function Home() {
   // (which lets the user keep their staged files + manifest so they
   // can edit and retry without re-uploading).
   function cancelBatchInFlight() {
-    try {
-      batchXhrRef.current?.abort();
-    } catch {
-      // ignore — xhr.abort() can throw if the request has already
-      // completed in the same tick.
-    }
+    const xhr = batchXhrRef.current;
     batchXhrRef.current = null;
+    xhr?.abort();
     setBatchSubmitting(false);
     setBatchPhase("idle");
   }
@@ -992,33 +982,30 @@ export default function Home() {
   }
 
   function reset() {
+    cancelBatchInFlight();
     setOfflineUploadBlocked(false);
     revokeIfPreview(stage);
     focusHeadingOnIdleRef.current = true;
     // Revoke batch preview blob: URLs so the browser can free the
     // underlying image memory. Each was created in submitBatch and
     // held only while the batch view was on screen.
-    for (const url of Object.values(batchPreviewByFilename)) {
+    for (const url of batchPreviews.byUpload) {
+      if (!url) continue;
       try {
         URL.revokeObjectURL(url);
       } catch {
         // ignore
       }
     }
-    setBatchPreviewByFilename({});
+    setBatchPreviews({ byUpload: [], byFilename: {}, isImage: [] });
     setBatchCompletionToast(null);
+    // Starting another review retires the pasted manifest and the last
+    // verdict announcement. An in-place retry never calls reset(), so it
+    // keeps the reviewer's edits.
+    setManifestText("");
+    setAnnouncement("");
     setStage({ kind: "idle" });
-    setAppPrefill(null);
-    setBgAppParse({ kind: "idle" });
-  }
-
-  function handleApplicationParsed(payload: ApplicationParsePayload) {
-    setAppPrefill((prev) => ({
-      fields: payload.fields,
-      source: payload.source,
-      filename: payload.filename,
-      version: (prev?.version ?? 0) + 1,
-    }));
+    application.clear();
   }
 
   return (
@@ -1128,25 +1115,6 @@ export default function Home() {
 
       {stage.kind === "single-pending" && (
         <div className="space-y-6">
-          {bgAppParse.kind === "parsing" && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="rounded-lg border-l-4 border-blue-500 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200"
-            >
-              <span aria-hidden className="mr-1">⏳</span>
-              Parsing <span className="font-mono">{bgAppParse.filename}</span> — the form will pre-fill the empty fields in a moment. Feel free to start typing; any field you fill in yourself wins over the prefill.
-            </div>
-          )}
-          {bgAppParse.kind === "failed" && (
-            <div
-              role="alert"
-              className="rounded-lg border-l-4 border-yellow-500 bg-yellow-50 p-3 text-sm text-yellow-900 dark:border-yellow-400 dark:bg-yellow-950/60 dark:text-yellow-200"
-            >
-              <span aria-hidden className="mr-1">⚠</span>
-              Couldn&apos;t auto-parse <span className="font-mono">{bgAppParse.filename}</span>. Try a different format, upload via the field below, or fill the form manually.
-            </div>
-          )}
           {ignoredApps.length > 0 && (
             <div
               role="status"
@@ -1162,7 +1130,7 @@ export default function Home() {
             </div>
           )}
           <ApplicationUpload
-            onParsed={handleApplicationParsed}
+            upload={application}
             imageFilename={stage.file.name}
           />
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -1205,7 +1173,7 @@ export default function Home() {
             </div>
             <DeclaredForm
               onSubmit={submitSingle}
-              initial={appPrefill?.fields}
+              initial={appPrefill}
               onExtractOnly={submitExtractOnly}
             />
           </div>
@@ -1269,8 +1237,8 @@ export default function Home() {
                 Staged application file{stage.apps.length === 1 ? "" : "s"} ({stage.apps.length})
               </div>
               <ul className="mt-1 list-inside list-disc font-mono text-xs text-slate-700 dark:text-slate-200">
-                {stage.apps.slice(0, 8).map((f) => (
-                  <li key={f.name}>{f.name}</li>
+                {stage.apps.slice(0, 8).map((f, i) => (
+                  <li key={i}>{f.name}</li>
                 ))}
                 {stage.apps.length > 8 && (
                   <li className="list-none text-slate-500 dark:text-slate-400">
@@ -1395,6 +1363,7 @@ export default function Home() {
                 >
                   <p className="font-semibold">Batch upload failed</p>
                   <p className="mt-0.5">{stage.submitError}</p>
+                  {stage.report && <SkippedImages report={stage.report} verified={0} />}
                 </div>
               )}
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1403,8 +1372,8 @@ export default function Home() {
                     Images ({imageFiles.length})
                   </div>
                   <ul className="mt-1 list-inside list-disc font-mono text-xs text-slate-700 dark:text-slate-200">
-                    {imageFiles.slice(0, 8).map((f) => (
-                      <li key={f.name}>{f.name}</li>
+                    {imageFiles.slice(0, 8).map((f, i) => (
+                      <li key={i}>{f.name}</li>
                     ))}
                     {imageFiles.length > 8 && (
                       <li className="list-none text-slate-500 dark:text-slate-400">
@@ -1418,8 +1387,8 @@ export default function Home() {
                     Application files ({appFiles.length})
                   </div>
                   <ul className="mt-1 list-inside list-disc font-mono text-xs text-slate-700 dark:text-slate-200">
-                    {appFiles.slice(0, 8).map((f) => (
-                      <li key={f.name}>{f.name}</li>
+                    {appFiles.slice(0, 8).map((f, i) => (
+                      <li key={i}>{f.name}</li>
                     ))}
                     {appFiles.length > 8 && (
                       <li className="list-none text-slate-500 dark:text-slate-400">
@@ -1442,16 +1411,12 @@ export default function Home() {
                   onCancel={cancelBatchInFlight}
                 />
               )}
-              {/* iOS-tolerant additive staging — each "Add more files"
-                  picker action appends rather than replaces, so an
-                  iPhone user who needs the full batch can keep adding
-                  one photo at a time without losing the previously-
-                  staged set. Hidden while the batch POST is in flight. */}
+              {/* Keep additive staging until the user needs to replace a rejected upload. */}
               {!batchSubmitting && (
                 <div className="mt-4">
                   <UploadZone
-                    mode="append"
-                    onFiles={handleAdditionalFiles}
+                    mode={stage.submitError ? "replace" : "append"}
+                    onFiles={stage.submitError ? handleFiles : handleAdditionalFiles}
                   />
                 </div>
               )}
@@ -1543,20 +1508,15 @@ export default function Home() {
               >
                 <p className="font-semibold">Batch upload failed</p>
                 <p className="mt-0.5">{stage.submitError}</p>
+                {stage.report && <SkippedImages report={stage.report} verified={0} />}
               </div>
             )}
-            {/* Primary path: file-upload dropzone for the application
-                file(s). Accepts the same MIMEs as the main UploadZone.
-                Uses `mode="append"` and `handleAdditionalFiles` so the
-                ordering / dedupe semantics match the rest of the
-                "Add more files" flow — and so iOS users on this
-                screen also get the per-platform multi-tap hint. The
-                router detects apps and flips autoPair=true, which
-                moves the user into the "Detected" summary screen. */}
+            {/* Replace a rejected selection without clearing the pasted manifest. */}
             <div className="mt-4">
               <UploadZone
-                mode="append"
-                onFiles={handleAdditionalFiles}
+                disabled={batchSubmitting}
+                mode={stage.submitError ? "replace" : "append"}
+                onFiles={stage.submitError ? handleFiles : handleAdditionalFiles}
               />
             </div>
             <details className="mt-4">
@@ -1635,7 +1595,7 @@ export default function Home() {
                   type="button"
                   onClick={() => setBatchCompletionToast(null)}
                   aria-label="Dismiss completion toast"
-                  className="ml-auto rounded px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+                  className="ml-auto inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded px-3 py-1 text-xs text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
                 >
                   Dismiss
                 </button>
@@ -1643,11 +1603,30 @@ export default function Home() {
             </div>
           )}
           <BatchView
+            // One component instance per job, so rows, detail selection,
+            // and preview bindings never carry into a replacement job.
+            key={stage.batchId}
             batchId={stage.batchId}
             rows={stage.rows}
             onDone={() => undefined}
-            imagePreviewByFilename={batchPreviewByFilename}
+            imagePreviewByFilename={batchPreviews.byFilename}
+            imagePreviewByUpload={batchPreviews.byUpload}
+            uploadIsImage={batchPreviews.isImage}
+            report={stage.report}
           />
+          {stage.rows.length > 0 &&
+            stage.rows.every((row) => row.status === "done" || row.status === "error") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setManifestText("");
+                  reset();
+                }}
+                className="min-h-[44px] rounded-md border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200"
+              >
+                New batch
+              </button>
+            )}
         </>
       )}
     </div>

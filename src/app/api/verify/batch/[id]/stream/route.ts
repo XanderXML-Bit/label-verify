@@ -5,6 +5,7 @@ import {
   releaseBatchProcessing,
   setItemError,
   setItemResult,
+  type BatchItem,
 } from "@/lib/batch-store";
 import { verifyLabel } from "@/lib/verify";
 
@@ -24,6 +25,15 @@ export const maxDuration = 300;
 const CONCURRENCY = 2;
 
 /**
+ * The item's original upload position, when the job recorded one. Older
+ * records omit the key rather than send a guessed value; the client then
+ * keeps only a binding it already proved for this job and row.
+ */
+function uploadField(item: BatchItem): { upload?: number } {
+  return item.upload === undefined ? {} : { upload: item.upload };
+}
+
+/**
  * GET /api/verify/batch/[id]/stream
  *
  * Opens a Server-Sent Events stream. This is NOT Google's offline
@@ -33,7 +43,9 @@ const CONCURRENCY = 2;
  *
  * Event types:
  *   - "start"   { count }
- *   - "item"    { index, status, result | error }
+ *   - "item"    { index, filename, upload?, status, result | error }
+ *               `upload` is the image's position among the POST's file
+ *               parts; `index` counts accepted rows only.
  *   - "done"    { passed, failed, review, errored }
  *
  * If the client disconnects, the work stops on the next item boundary
@@ -130,6 +142,7 @@ export async function GET(
               send("item", {
                 index: idx,
                 filename: item.filename,
+                ...uploadField(item),
                 status: "done",
                 result,
               });
@@ -140,6 +153,7 @@ export async function GET(
               send("item", {
                 index: idx,
                 filename: item.filename,
+                ...uploadField(item),
                 status: "error",
                 error: msg,
               });

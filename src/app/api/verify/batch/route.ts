@@ -21,6 +21,7 @@ import {
 } from "@/lib/application/detect-manifest";
 import {
   classifyFile,
+  competingApplications,
   stem as pairingStem,
 } from "@/lib/batch-pairing";
 import {
@@ -30,6 +31,7 @@ import {
   type ApplicationFingerprint,
   type ImageFingerprint,
   type PairingSummary,
+  type SkippedImage,
 } from "@/lib/batch-pairing";
 import { preprocessImage } from "@/lib/preprocess";
 import { GeminiFlashExtractor } from "@/lib/vision/gemini";
@@ -194,7 +196,29 @@ export const POST = withRequestId(async (req) => {
   const hasManifest = typeof manifestEntry === "string" && manifestEntry.trim().length > 0;
 
   const items: Omit<BatchItem, "status">[] = [];
+  // Position of each uploaded file among the form's file parts. The client
+  // appends files in the same order, so rows can find their own preview even
+  // when two uploads share a filename.
+  const uploadIndex = new Map<File, number>();
+  for (const [, value] of form.entries()) {
+    if (value instanceof File) uploadIndex.set(value, uploadIndex.size);
+  }
+  // Every accepted row carries its original upload position. A missing
+  // lookup means the intake map and the pairing disagree, which is a
+  // server bug, not a reason to guess a position.
+  function uploadOf(file: File): number {
+    const upload = uploadIndex.get(file);
+    if (upload === undefined) {
+      throw new Error(`Batch intake invariant failed: ${file.name} has no upload position.`);
+    }
+    return upload;
+  }
   const pairingErrors: string[] = [];
+  const skippedImages: SkippedImage[] = [];
+  function rejectMatchedImage(file: File, detail: string) {
+    skippedImages.push({ image: file.name, upload: uploadOf(file), reason: "matched-invalid", detail });
+    pairingErrors.push(`${file.name}: ${detail}`);
+  }
   // Non-fatal pairing notes — surfaces things like "scanned PDF was
   // parsed via vision OCR fallback at low confidence; verify the
   // declared values for this row." Distinguished from pairingErrors
@@ -239,86 +263,58 @@ export const POST = withRequestId(async (req) => {
       );
     }
 
-    // Collect images. The form may include several files all named
-    // "image" OR distinct field names per filename — accept either.
-    //
-    // Wave-35k iOS bug fix: `fileMap` is a **multi-map** keyed by
-    // stem, value = array of uploaded Files with that stem in upload
-    // order. iOS Safari's Photos picker frequently delivers every
-    // multi-selected photo with the same `.name` (e.g. "image.jpg",
-    // or the same `IMG_NNNN.HEIC` from an iCloud-synced library where
-    // burst/screenshot metadata got normalised). The previous
-    // `Map<stem, File>` collapsed all 5 to one entry on the last
-    // `.set()`, silently dropping the user's earlier files. A
-    // manifest of 5 rows would then either pair all 5 rows to the
-    // SAME `File` reference (the last upload, silently wrong) — or
-    // in the inline-manifest detection path below the `matched-
-    // ImagesInThisManifest.has(img)` guard would correctly catch
-    // the collision but reject 4 of 5 rows as "already paired."
-    //
-    // Multi-map + shift-first-unused on each manifest-row match
-    // means N rows all referencing the same stem consume N upload
-    // files in upload order. Unique-name uploads still work
-    // identically (each stem maps to a 1-element queue, shift gives
-    // exactly the same File).
-    const fileMap = new Map<string, File[]>();
-    let totalUploadedFiles = 0;
+    // Application documents can stay staged beside the images. Index only
+    // images so a document cannot collide with an image stem.
+    const imageFiles: File[] = [];
     for (const [key, value] of form.entries()) {
-      if (key === "manifest") continue;
-      if (value instanceof File) {
-        const k = stem(value.name);
-        const arr = fileMap.get(k);
-        if (arr) {
-          arr.push(value);
-        } else {
-          fileMap.set(k, [value]);
-        }
-        totalUploadedFiles++;
+      if (key !== "manifest" && value instanceof File && classifyFile(value) === "image") {
+        imageFiles.push(value);
       }
     }
-    if (totalUploadedFiles === 0) {
+    if (imageFiles.length === 0) {
       return NextResponse.json(
         { error: "No images provided." },
         { status: 400 },
       );
     }
+    const indexedImages = indexManifestImages(imageFiles);
+    if (indexedImages instanceof Response) return indexedImages;
+    const filenames = manifestRows.map((row) =>
+      (row.filename ?? row.file ?? row.image ?? "").trim(),
+    );
+    const duplicateKey = repeatedManifestStem(filenames, new Set());
+    if (duplicateKey !== undefined) return rejectManifestStem(duplicateKey);
 
     const pairs: Array<{ image: string; application: string; stem: string }> = [];
+    const matchedImages = new Set<File>();
     for (let i = 0; i < manifestRows.length; i++) {
       const row = manifestRows[i]!;
-      const filename = (row.filename ?? row.file ?? row.image ?? "").trim();
+      const filename = filenames[i]!;
       if (!filename) {
         pairingErrors.push(`Row ${i}: missing 'filename' column.`);
         continue;
       }
-      // Multi-map consume: shift the next unused File for this stem.
-      // When uploads have unique names this is a single-element
-      // queue (identical to the old Map.get); when they collide
-      // (iOS Photos multi-pick) the manifest's row order maps onto
-      // the upload's form-entry order — exactly what a reviewer
-      // would expect after dropping 5 photos into the picker in
-      // the order their manifest lists them.
-      const queue = fileMap.get(stem(filename));
-      const file = queue?.shift();
+      const file = indexedImages.get(pairingStem(filename));
       if (!file) {
         pairingErrors.push(`Row ${i}: no uploaded image matches "${filename}".`);
         continue;
       }
+      matchedImages.add(file);
       if (file.size > MAX_IMAGE_BYTES) {
-        pairingErrors.push(`Row ${i} (${filename}): image exceeds 10MB.`);
+        rejectMatchedImage(file, "Image exceeds 10 MB. Upload a smaller image.");
         continue;
       }
       if (!ACCEPTED_MIME.has(file.type)) {
-        pairingErrors.push(
-          `Row ${i} (${filename}): unsupported MIME ${file.type}.`,
-        );
+        rejectMatchedImage(file, `Image type ${file.type || "unknown"} is unsupported. Upload a JPEG, PNG, WebP, or HEIC image.`);
         continue;
       }
       const declaredCandidate = rowToDeclared(row);
       const parsed = DeclaredFieldsSchema.safeParse(declaredCandidate);
       if (!parsed.success) {
-        pairingErrors.push(
-          `Row ${i} (${filename}): declared fields invalid — ${parsed.error.issues[0]?.message}`,
+        const issue = parsed.error.issues[0]!;
+        rejectMatchedImage(
+          file,
+          `Manifest row ${i + 1} (${filename}): declared fields invalid (${issue.path.join(".")}: ${issue.message}). Correct the row and submit again.`,
         );
         continue;
       }
@@ -326,20 +322,27 @@ export const POST = withRequestId(async (req) => {
       items.push({
         index: items.length,
         filename,
+        upload: uploadOf(file),
         imageBytes: buf,
         mime: file.type,
         declared: parsed.data,
       });
-      pairs.push({ image: file.name, application: "manifest", stem: stem(filename) });
+      pairs.push({ image: file.name, application: "manifest", stem: pairingStem(filename) });
+    }
+    const unnamedImages = imageFiles.filter((f) => !matchedImages.has(f));
+    for (const file of unnamedImages) {
+      skippedImages.push({ image: file.name, upload: uploadOf(file), reason: "unmatched" });
     }
     pairing = {
       mode: "manifest",
       totalItems: items.length,
       pairedCount: items.length,
       pairs,
-      unpairedImages: [],
+      unpairedImages: unnamedImages.map((f) => f.name),
       unpairedApplications: [],
       ignored: [],
+      submittedImages: imageFiles.length,
+      skippedImages,
     };
   } else {
     // ─── Path 2: auto-pair by filename stem ──────────────────────────────
@@ -386,7 +389,8 @@ export const POST = withRequestId(async (req) => {
     }> = [];
     const orphanedManifestRows: string[] = [];
     const consumedAppsInManifestPath = new Set<File>();
-    let inlineManifestDidFire = false;
+    let inlineManifestImages: Map<string, File> | undefined;
+    const declaredStems = new Set<string>();
     for (const appFile of candidateApps) {
       // Only CSV / JSON files can be manifests. Skip PDFs, DOCX, etc.
       const isCsv =
@@ -411,62 +415,33 @@ export const POST = withRequestId(async (req) => {
         // — fall through to normal pairing.
         continue;
       }
-      inlineManifestDidFire = true;
-      // Pair each row to an image by filename stem.
-      //
-      // Wave-35k iOS bug fix: multi-map keyed by stem, value = array
-      // of Files in upload order. When iOS sends 5 photos all named
-      // "image.jpg" + a 5-row CSV roster that references "image.jpg"
-      // 5 times, the previous `Map<stem, File>` collapsed all 5
-      // uploads into 1 entry; the per-row `matchedImagesIn-
-      // ThisManifest.has(img)` guard then correctly caught the
-      // collision but rejected rows 2-5 as "already paired",
-      // leaving the user with 1 verdict instead of 5. Pairs are now
-      // consumed in upload order — row i gets the i-th uploaded
-      // file with the matching stem.
-      const imagesByStem = new Map<string, File[]>();
-      for (const img of candidateImages) {
-        const k = pairingStem(img.name);
-        const arr = imagesByStem.get(k);
-        if (arr) arr.push(img);
-        else imagesByStem.set(k, [img]);
+      if (!inlineManifestImages) {
+        const indexedImages = indexManifestImages(candidateImages);
+        if (indexedImages instanceof Response) return indexedImages;
+        inlineManifestImages = indexedImages;
       }
-      const matchedImagesInThisManifest = new Set<File>();
+      const filenameColumn = shape.filenameColumn;
+      const filenames = shape.rows.map((row) => (row[filenameColumn] ?? "").trim());
+      const duplicateKey = repeatedManifestStem(filenames, declaredStems);
+      if (duplicateKey !== undefined) return rejectManifestStem(duplicateKey);
+      let matched = false;
       for (let i = 0; i < shape.rows.length; i++) {
         const row = shape.rows[i]!;
-        const rawFilename = (row[shape.filenameColumn] ?? "").trim();
+        const rawFilename = filenames[i]!;
         if (!rawFilename) {
           orphanedManifestRows.push(
             `${appFile.name} row ${i + 1}: empty filename column.`,
           );
           continue;
         }
-        // Shift the next unused File for this stem out of the
-        // upload-order queue. With unique upload names this is
-        // exactly the old `Map.get` (single-element queue);
-        // duplicate-name iOS uploads now produce the right N-to-N
-        // pairing instead of collapsing.
-        const queue = imagesByStem.get(pairingStem(rawFilename));
-        const img = queue?.shift();
+        const img = inlineManifestImages.get(pairingStem(rawFilename));
         if (!img) {
           orphanedManifestRows.push(
             `${appFile.name} row ${i + 1} (filename "${rawFilename}"): no matching image in this upload.`,
           );
           continue;
         }
-        // `matchedImagesInThisManifest` still tracks distinct File
-        // references to defend against an authored manifest that
-        // references the SAME upload twice (different rows pointing
-        // at the same file). The multi-map consume above means a
-        // false-positive collision (5 distinct iPhone photos with
-        // the same name) no longer reaches this guard.
-        if (matchedImagesInThisManifest.has(img)) {
-          orphanedManifestRows.push(
-            `${appFile.name} row ${i + 1} (filename "${rawFilename}"): image already paired earlier in this manifest.`,
-          );
-          continue;
-        }
-        matchedImagesInThisManifest.add(img);
+        matched = true;
         inlineManifestPairs.push({
           imageFile: img,
           applicationFile: appFile,
@@ -475,7 +450,7 @@ export const POST = withRequestId(async (req) => {
           cachedDeclared: row,
         });
       }
-      if (matchedImagesInThisManifest.size > 0) {
+      if (matched) {
         consumedAppsInManifestPath.add(appFile);
       }
     }
@@ -493,6 +468,9 @@ export const POST = withRequestId(async (req) => {
         !consumedImagesInManifestPath.has(f),
     );
     const pairResult = pairByFilenameStem(filesForStemPath);
+    // Keep filename conflicts in the preview. Only unmatched names qualify for fallback.
+    const { ambiguousImages } = pairResult;
+    pairResult.unpairedImages = pairResult.unpairedImages.filter((img) => !ambiguousImages.has(img));
     // Splice manifest pairs back into the result.
     for (const p of inlineManifestPairs) {
       pairResult.paired.push({
@@ -502,7 +480,7 @@ export const POST = withRequestId(async (req) => {
         source: p.source,
       });
     }
-    let pairingMode: PairingSummary["mode"] = inlineManifestDidFire
+    let pairingMode: PairingSummary["mode"] = inlineManifestImages
       ? "auto-inline-manifest"
       : "auto-stem";
 
@@ -684,7 +662,24 @@ export const POST = withRequestId(async (req) => {
       }
     }
 
+    for (const img of ambiguousImages) pairResult.unpairedImages.push(img);
     pairing = summarize(pairResult, pairingMode);
+    const stemPathApps = filesForStemPath.filter((f) => classifyFile(f) === "application");
+    pairing.submittedImages = candidateImages.length;
+    for (const img of pairResult.unpairedImages) {
+      const upload = uploadOf(img);
+      if (!ambiguousImages.has(img)) {
+        skippedImages.push({ image: img.name, upload, reason: "unmatched" });
+      } else {
+        skippedImages.push({
+          image: img.name,
+          upload,
+          reason: "ambiguous",
+          applications: competingApplications(img, stemPathApps).map((a) => a.name),
+        });
+      }
+    }
+    pairing.skippedImages = skippedImages;
     if (broadcastFired) {
       pairing.broadcast = true;
     }
@@ -698,6 +693,19 @@ export const POST = withRequestId(async (req) => {
       }
     }
 
+    const conflicts = skippedImages.filter((x) => x.reason === "ambiguous");
+    if (pairResult.paired.length === 0 && conflicts.length > 0) {
+      const named = conflicts
+        .map((x) => `${x.image} matches ${x.applications.join(", ")}`)
+        .join("; ");
+      return NextResponse.json(
+        {
+          error: `No image was verified. Each image needs exactly one matching application document. ${named}. Rename the files so each image matches one document, then submit again.`,
+          pairing,
+        },
+        { status: 400 },
+      );
+    }
     if (pairResult.paired.length === 0) {
       return NextResponse.json(
         {
@@ -728,11 +736,11 @@ export const POST = withRequestId(async (req) => {
     }
     for (const { imageFile, applicationFile, stem: s, source } of pairResult.paired) {
       if (imageFile.size > MAX_IMAGE_BYTES) {
-        pairingErrors.push(`${imageFile.name}: image exceeds 10MB.`);
+        rejectMatchedImage(imageFile, "Image exceeds 10 MB. Upload a smaller image.");
         continue;
       }
       if (!ACCEPTED_MIME.has(imageFile.type)) {
-        pairingErrors.push(`${imageFile.name}: unsupported image MIME ${imageFile.type}.`);
+        rejectMatchedImage(imageFile, `Image type ${imageFile.type || "unknown"} is unsupported. Upload a JPEG, PNG, WebP, or HEIC image.`);
         continue;
       }
       // Three sources for the parsed declared fields:
@@ -771,8 +779,9 @@ export const POST = withRequestId(async (req) => {
                 : {}),
             });
           } catch (err) {
-            pairingErrors.push(
-              `${imageFile.name} ↔ ${applicationFile.name}: application parse failed — ${(err as Error).message}`,
+            rejectMatchedImage(
+              imageFile,
+              `Could not read ${applicationFile.name}: ${(err as Error).message}. Check the document and submit again.`,
             );
             continue;
           }
@@ -787,8 +796,9 @@ export const POST = withRequestId(async (req) => {
           .slice(0, 3)
           .map((iss) => iss.path.join(".") + ": " + iss.message)
           .join("; ");
-        pairingErrors.push(
-          `${imageFile.name} ↔ ${applicationFile.name}: parsed application is missing required fields — ${issues}`,
+        rejectMatchedImage(
+          imageFile,
+          `Matched application ${applicationFile.name} has invalid or missing fields (${issues}). Correct the application and submit again.`,
         );
         continue;
       }
@@ -809,6 +819,7 @@ export const POST = withRequestId(async (req) => {
       items.push({
         index: items.length,
         filename: imageFile.name,
+        upload: uploadOf(imageFile),
         imageBytes: buf,
         mime: imageFile.type,
         declared: validated.data,
@@ -818,12 +829,14 @@ export const POST = withRequestId(async (req) => {
     }
   }
 
+  skippedImages.sort((a, b) => a.upload - b.upload);
   if (items.length === 0) {
     return NextResponse.json(
       {
         error:
           "No valid (image, declared-fields) pairs after manifest parse.",
         pairingErrors,
+        pairing,
       },
       { status: 400 },
     );
@@ -934,6 +947,7 @@ export const POST = withRequestId(async (req) => {
       return {
         index: item.index,
         filename: item.filename,
+        upload: item.upload,
         status: "done" as const,
         result: item.result,
       };
@@ -941,6 +955,7 @@ export const POST = withRequestId(async (req) => {
     return {
       index: item.index,
       filename: item.filename,
+      upload: item.upload,
       status: "error" as const,
       error: item.error ?? "Verification failed",
     };
@@ -985,8 +1000,33 @@ async function verifyLabelInline(
   return verifyLabel(imageBytes, declared);
 }
 
-function stem(filename: string): string {
-  const base = filename.split(/[\\/]/).pop() ?? filename;
-  const dot = base.lastIndexOf(".");
-  return (dot > 0 ? base.slice(0, dot) : base).toLowerCase();
+function indexManifestImages(files: File[]) {
+  const images = new Map<string, File>();
+  for (const file of files) {
+    const key = pairingStem(file.name);
+    if (images.has(key)) {
+      return NextResponse.json(
+        { error: `Uploaded images share the filename stem "${key}". Rename them with distinct stems. Select all files again.` },
+        { status: 400 },
+      );
+    }
+    images.set(key, file);
+  }
+  return images;
+}
+
+function repeatedManifestStem(filenames: string[], seen: Set<string>) {
+  for (const filename of filenames) {
+    if (!filename) continue;
+    const key = pairingStem(filename);
+    if (seen.has(key)) return key;
+    seen.add(key);
+  }
+}
+
+function rejectManifestStem(key: string) {
+  return NextResponse.json(
+    { error: `Manifest rows share the filename stem "${key}". Use a distinct stem for each row and submit again.` },
+    { status: 400 },
+  );
 }
