@@ -66,6 +66,33 @@ describe("/api/verify/batch/[id]/stream", () => {
     verifyLabelMock.mockResolvedValue(fakeResult("pass"));
   });
 
+  it("sends each fresh terminal row's upload position and omits it for an older record", async () => {
+    const job = createBatch([
+      { ...makeItem(0, "seal.png"), upload: 3 },
+      makeItem(1, "legacy.png"),
+      { ...makeItem(2, "rill.png"), upload: 0, imageBytes: Buffer.from([0x01]) },
+    ]);
+    verifyLabelMock.mockImplementation(async (bytes: Buffer) => {
+      if (bytes[0] === 0x01) throw new Error("fixture error");
+      return fakeResult("pass");
+    });
+
+    const resp = await GET(new Request("http://test.local/stream"), ctx(job.id));
+    const items = (await streamText(resp))
+      .trimEnd()
+      .split("\n\n")
+      .filter((frame) => frame.startsWith("event: item"))
+      .map((frame) => JSON.parse(frame.split("\n")[1]!.slice("data: ".length)) as Record<string, unknown>);
+
+    const byIndex = new Map(items.map((item) => [item.index, item]));
+    expect(byIndex.get(0)).toMatchObject({ filename: "seal.png", upload: 3, status: "done" });
+    // Upload 0 is a real position, not a missing value.
+    expect(byIndex.get(2)).toMatchObject({ filename: "rill.png", upload: 0, status: "error", error: "fixture error" });
+    // No guessed position for a record written without one.
+    expect(byIndex.get(1)).toMatchObject({ filename: "legacy.png", status: "done" });
+    expect(byIndex.get(1)).not.toHaveProperty("upload");
+  });
+
   it("rejects a second processor while a batch is already locked", async () => {
     const job = createBatch([makeItem(0, "a.jpg")]);
     expect(claimBatchProcessing(job)).toBe(true);

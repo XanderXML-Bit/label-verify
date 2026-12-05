@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { byImage, expectedPairing, uploadOrders } from "./fixtures/filename-collisions";
 import {
   classifyFile,
   fingerprintSimilarity,
@@ -87,6 +88,19 @@ describe("batch-pairing — classifyFile", () => {
 });
 
 describe("batch-pairing — pairByFilenameStem", () => {
+  it.each(uploadOrders)(
+    "keeps only unambiguous filename pairs in $order order", ({ names }) => {
+      const result = pairByFilenameStem(names.map((name) => file(name, "")));
+      const rows = result.paired.map(({ imageFile, applicationFile, stem, source }) => ({
+        image: imageFile.name, application: applicationFile.name, stem, source,
+      }));
+      expect(rows.sort(byImage)).toEqual(expectedPairing.pairs);
+      for (const key of ["unpairedImages", "unpairedApplications", "ignored"] as const) {
+        expect(result[key].map((f) => f.name).sort()).toEqual(expectedPairing[key]);
+      }
+    },
+  );
+
   it("pairs files whose stems match (case- and extension-insensitive)", () => {
     const result = pairByFilenameStem([
       file("acme.jpg", "image/jpeg"),

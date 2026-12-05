@@ -20,6 +20,13 @@ export interface BatchItem {
   /** Mime type as provided. */
   mime: string;
   declared: DeclaredFields;
+  /**
+   * Position of this image among the request's file parts, counted from
+   * zero before any filtering. Required for new jobs; absent only on
+   * records written before the field existed. Never derive it from
+   * `index` or `filename`.
+   */
+  upload?: number;
   status: BatchItemStatus;
   result?: VerifyResponse;
   error?: string;

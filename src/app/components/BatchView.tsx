@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { VerifyResponse } from "@/lib/types";
+import type { SkippedImage } from "@/lib/batch-pairing";
 import { VerdictChip, QualityChip } from "./StatusChip";
 import { SingleResult } from "./SingleResult";
 import {
@@ -10,16 +11,28 @@ import {
   triggerDownload,
 } from "@/lib/export-result";
 
+/** Position of the row's image among the uploaded files, when known. */
+type UploadRef = { upload?: number };
+
 export type BatchRow =
-  | { index: number; filename: string; status: "pending" }
-  | { index: number; filename: string; status: "running" }
-  | {
+  | ({ index: number; filename: string; status: "pending" } & UploadRef)
+  | ({ index: number; filename: string; status: "running" } & UploadRef)
+  | ({
       index: number;
       filename: string;
       status: "done";
       result: VerifyResponse;
-    }
-  | { index: number; filename: string; status: "error"; error: string };
+    } & UploadRef)
+  | ({ index: number; filename: string; status: "error"; error: string } & UploadRef);
+
+/** What the server did with each submitted image. */
+export interface BatchReport {
+  submittedImages: number;
+  /** True when a pasted manifest chose the images. */
+  manifest: boolean;
+  skippedImages: SkippedImage[];
+  pairingErrors: string[];
+}
 
 interface BatchViewProps {
   readonly batchId: string;
@@ -34,6 +47,20 @@ interface BatchViewProps {
    * disables thumbnails — falls back to a small placeholder.
    */
   readonly imagePreviewByFilename?: Readonly<Record<string, string>>;
+  /**
+   * blob: URLs in upload order. A row with an `upload` position reads
+   * only from this list, so two uploads with one filename keep their
+   * own images.
+   */
+  readonly imagePreviewByUpload?: ReadonlyArray<string | undefined>;
+  /**
+   * For each uploaded file part, whether it is an image. Lets the view
+   * reject a streamed `upload` that points at a document. Omitted when
+   * the local files are unknown (for example after a reload).
+   */
+  readonly uploadIsImage?: ReadonlyArray<boolean>;
+  /** Submitted and skipped image counts from the pairing step. */
+  readonly report?: BatchReport;
 }
 
 export interface BatchSummary {
@@ -97,11 +124,83 @@ function resolvePreviewUrl(
   return undefined;
 }
 
+/**
+ * One resolver for the table and the detail view. When the parent supplies
+ * upload-ordered previews, only a row's proven upload position selects an
+ * image. A filename never does: two uploads can share one, and a later
+ * selection can reuse it.
+ */
+function previewFor(
+  row: BatchRow,
+  byUpload: ReadonlyArray<string | undefined> | undefined,
+  byFilename: Readonly<Record<string, string>> | undefined,
+): string | undefined {
+  if (byUpload) return isUploadPosition(row.upload) ? byUpload[row.upload] : undefined;
+  return resolvePreviewUrl(row.filename, byFilename);
+}
+
+/** A nonnegative safe integer, including 0. */
+function isUploadPosition(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** A row's preview binding within one job: a proven upload, or withheld. */
+type Binding = { upload?: number; quarantined?: boolean };
+
+/**
+ * Seeds bindings from rows that already carry a valid upload position
+ * (the inline POST response). Count-only pending rows seed nothing.
+ */
+function seedBindings(rows: readonly BatchRow[]): Map<number, Binding> {
+  const bindings = new Map<number, Binding>();
+  for (const row of rows) {
+    if (isUploadPosition(row.upload)) bindings.set(row.index, { upload: row.upload });
+  }
+  return bindings;
+}
+
+/**
+ * Absent field: keep the earlier proven binding, if any. Matching field:
+ * keep it. First valid field: bind. Invalid or conflicting field: withhold
+ * the preview for the rest of this job, but keep the original upload reserved.
+ */
+function resolveBinding(
+  bindings: Map<number, Binding>,
+  index: number,
+  data: Record<string, unknown>,
+  invalidUpload: (upload: number) => boolean,
+): number | undefined {
+  const prior = bindings.get(index);
+  if (prior?.quarantined) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(data, "upload")) {
+    return prior?.upload;
+  }
+  const upload = data.upload;
+  const ownedElsewhere =
+    isUploadPosition(upload) &&
+    [...bindings].some(([other, bound]) => other !== index && bound.upload === upload);
+  if (
+    !isUploadPosition(upload) ||
+    invalidUpload(upload) ||
+    ownedElsewhere ||
+    (prior?.upload !== undefined && prior.upload !== upload)
+  ) {
+    bindings.set(index, { upload: prior?.upload, quarantined: true });
+    console.warn(`[batch] withheld the preview for row ${index}: the stream sent an upload position that conflicts with this job.`);
+    return undefined;
+  }
+  bindings.set(index, { upload });
+  return upload;
+}
+
 export function BatchView({
   batchId,
   rows: initialRows,
   onDone,
   imagePreviewByFilename,
+  imagePreviewByUpload,
+  uploadIsImage,
+  report,
 }: BatchViewProps) {
   // Inline-batch detection (2026-05-13): if every row arrives already
   // in a terminal state (`done` or `error`), the POST returned inline
@@ -114,7 +213,23 @@ export function BatchView({
   const [rows, setRows] = useState<BatchRow[]>(initialRows);
   const [done, setDone] = useState(allRowsTerminal);
   const [filter, setFilter] = useState<Filter>("all");
-  const [drilled, setDrilled] = useState<BatchRow | null>(null);
+  // Detail selection is a row identity, resolved against the current rows,
+  // so a replaced row never leaves a stale snapshot on screen.
+  const [drilledIndex, setDrilledIndex] = useState<number | null>(null);
+  const drilled = drilledIndex === null ? null : rows[drilledIndex] ?? null;
+  // Preview bindings belong to one job. A new batchId starts unbound;
+  // reconnecting the same job keeps them.
+  const bindingsRef = useRef<{ batchId: string; map: Map<number, Binding> }>({
+    batchId,
+    map: seedBindings(initialRows),
+  });
+  if (bindingsRef.current.batchId !== batchId) {
+    bindingsRef.current = { batchId, map: new Map() };
+  }
+  const skippedUploads = useMemo(
+    () => new Set((report?.skippedImages ?? []).map((x) => x.upload)),
+    [report],
+  );
   // SSE connection state. Surfaced as a banner so a user whose
   // network drops mid-batch sees an actionable "reconnect" affordance
   // rather than a silently-stalled progress bar.
@@ -138,28 +253,51 @@ export function BatchView({
   useEffect(() => {
     if (allRowsTerminal) return;
     const es = new EventSource(`/api/verify/batch/${batchId}/stream`);
+    // Captured when the connection opens. Every callback checks it, so a
+    // retired connection can never change this job's rows or state.
+    const bindings = bindingsRef.current.map;
+    // `closed` stops handling once the stream finishes or is retired.
+    // `retired` is set only when this connection is replaced or unmounted.
+    // Queued row updates check `retired`, not `closed`: React may run them
+    // after a `done` that arrived in the same task, and they must still land.
     let closed = false;
+    let retired = false;
+    const invalidUpload = (upload: number) =>
+      (imagePreviewByUpload !== undefined && upload >= imagePreviewByUpload.length) ||
+      (uploadIsImage !== undefined && uploadIsImage[upload] !== true) ||
+      skippedUploads.has(upload);
     es.addEventListener("item", (ev: MessageEvent<string>) => {
+      if (closed) return;
       setConnectionLost(false);
       const data = JSON.parse(ev.data) as {
         index: number;
         filename: string;
+        upload?: unknown;
         status: "done" | "error";
         result?: VerifyResponse;
         error?: string;
       };
+      if (!Number.isSafeInteger(data.index) || data.index < 0 || data.index >= initialRows.length) {
+        console.warn(`[batch] ignored a stream row outside this job: ${String(data.index)}.`);
+        return;
+      }
+      const upload = resolveBinding(bindings, data.index, data, invalidUpload);
       setRows((prev) => {
+        if (retired) return prev;
         const next = prev.slice();
+        // A repeated terminal event replaces its slot; it never appends.
         next[data.index] = data.status === "done"
           ? {
               index: data.index,
               filename: data.filename,
+              upload,
               status: "done",
               result: data.result!,
             }
           : {
               index: data.index,
               filename: data.filename,
+              upload,
               status: "error",
               error: data.error ?? "Unknown error",
             };
@@ -167,6 +305,7 @@ export function BatchView({
       });
     });
     es.addEventListener("done", (ev: MessageEvent<string>) => {
+      if (closed) return;
       closed = true;
       setDone(true);
       setConnectionLost(false);
@@ -185,6 +324,7 @@ export function BatchView({
     };
     return () => {
       closed = true;
+      retired = true;
       es.close();
     };
     // Wave-34 audit fix #5: `onDone` was previously listed in the
@@ -249,6 +389,8 @@ export function BatchView({
         </div>
       </header>
 
+      {report && <SkippedImages report={report} verified={rows.length} />}
+
       {connectionLost && !done && (
         <div
           role="alert"
@@ -279,6 +421,7 @@ export function BatchView({
       <div
         className="h-2 w-full overflow-hidden rounded bg-slate-200 dark:bg-slate-700"
         role="progressbar"
+        aria-label="Batch progress"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
@@ -328,8 +471,8 @@ export function BatchView({
               <Row
                 key={r.index}
                 row={r}
-                onOpen={() => setDrilled(r)}
-                previewUrl={resolvePreviewUrl(r.filename, imagePreviewByFilename)}
+                onOpen={() => setDrilledIndex(r.index)}
+                previewUrl={previewFor(r, imagePreviewByUpload, imagePreviewByFilename)}
               />
             ))}
           </tbody>
@@ -339,9 +482,9 @@ export function BatchView({
       {drilled && drilled.status === "done" && (
         <DrilldownPanel
           row={drilled}
-          onClose={() => setDrilled(null)}
+          onClose={() => setDrilledIndex(null)}
           previewUrl={
-            resolvePreviewUrl(drilled.filename, imagePreviewByFilename) ?? ""
+            previewFor(drilled, imagePreviewByUpload, imagePreviewByFilename) ?? ""
           }
         />
       )}
@@ -358,7 +501,6 @@ export function BatchView({
               )
             }
             className="min-h-[44px] rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400"
-            aria-label="Download the full batch result as a JSON file"
           >
             Download JSON
           </button>
@@ -372,7 +514,6 @@ export function BatchView({
               )
             }
             className="min-h-[44px] rounded-md border border-blue-600 px-5 py-2.5 text-sm font-medium text-blue-700 hover:bg-blue-50 dark:border-blue-400 dark:text-blue-300 dark:hover:bg-blue-950/40"
-            aria-label="Download the batch result as a CSV file"
           >
             Download CSV
           </button>
@@ -488,11 +629,21 @@ function Row({
    *  File objects). */
   readonly previewUrl?: string;
 }) {
+  const thumbnail = previewUrl ? (
+    // eslint-disable-next-line @next/next/no-img-element -- blob: URL from the user's upload
+    <img
+      src={previewUrl}
+      alt={`Thumbnail of ${row.filename}`}
+      loading="lazy"
+      decoding="async"
+      className="h-full w-full object-cover"
+    />
+  ) : null;
   return (
     <tr className="hover:bg-slate-50 dark:hover:bg-slate-800">
       <td className="px-4 py-2 text-slate-500 dark:text-slate-400">{row.index + 1}</td>
       <td className="px-4 py-2">
-        {previewUrl ? (
+        {thumbnail && row.status === "done" ? (
           <button
             type="button"
             onClick={onOpen}
@@ -500,15 +651,12 @@ function Row({
             className="block h-12 w-12 overflow-hidden rounded border border-slate-200 bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800"
             title={`Open details for ${row.filename}`}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element -- blob: URL from the user's upload */}
-            <img
-              src={previewUrl}
-              alt={`Thumbnail of ${row.filename}`}
-              loading="lazy"
-              decoding="async"
-              className="h-full w-full object-cover"
-            />
+            {thumbnail}
           </button>
+        ) : thumbnail ? (
+          <div className="h-12 w-12 overflow-hidden rounded border border-slate-300 dark:border-slate-700">
+            {thumbnail}
+          </div>
         ) : (
           <div
             aria-hidden
@@ -540,7 +688,7 @@ function Row({
             type="button"
             onClick={onOpen}
             aria-label={`Open details for ${row.filename}`}
-            className="rounded px-2 py-1 text-xs text-blue-600 hover:bg-blue-50 hover:underline dark:text-blue-400 dark:hover:bg-blue-950"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded px-3 py-1 text-xs text-blue-600 hover:bg-blue-50 hover:underline dark:text-blue-400 dark:hover:bg-blue-950"
           >
             Open
           </button>
@@ -550,6 +698,61 @@ function Row({
         )}
       </td>
     </tr>
+  );
+}
+
+// Names every submitted image that did not reach the verifier, so a partial
+// batch never reads as complete.
+export function SkippedImages({
+  report,
+  verified,
+}: {
+  readonly report: BatchReport;
+  readonly verified: number;
+}) {
+  const notVerified = Math.max(0, report.submittedImages - verified);
+  if (notVerified === 0 && report.skippedImages.length === 0 && report.pairingErrors.length === 0) {
+    return null;
+  }
+  const noun = (n: number) => (n === 1 ? "image" : "images");
+  const imageErrors = new Set(report.skippedImages
+    .filter((x) => x.reason === "matched-invalid")
+    .map((x) => `${x.image}: ${x.detail}`));
+  const otherErrors = report.pairingErrors.filter((error) => !imageErrors.has(error));
+  return (
+    <div
+      role="region"
+      aria-label="Images not verified"
+      className="rounded-lg border-l-4 border-amber-500 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-400 dark:bg-amber-950/60 dark:text-amber-100"
+    >
+      <p className="font-semibold">
+        {report.submittedImages} {noun(report.submittedImages)} submitted · {verified} sent to the
+        verifier · {notVerified} not verified
+      </p>
+      {report.skippedImages.length > 0 && (
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          {report.skippedImages.map((x) => (
+            <li key={`${x.upload}:${x.image}`}>
+              <span className="font-mono text-xs">{x.image}</span>
+              {x.reason === "matched-invalid"
+                ? `: ${x.detail}`
+                : x.reason === "ambiguous"
+                  ? `: more than one application document matches (${x.applications.join(", ")}). Rename the files so one document matches this image.`
+                  : report.manifest
+                    ? ": no manifest row names this image."
+                    : ": no application document matches this filename."}
+            </li>
+          ))}
+        </ul>
+      )}
+      {otherErrors.length > 0 && (
+        <ul className="mt-2 list-disc space-y-1 pl-5">
+          {otherErrors.map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -566,7 +769,7 @@ function FilterPill({
     <button
       type="button"
       onClick={onClick}
-      className={`rounded-full px-3 py-1.5 ring-1 ring-inset transition-colors ${
+      className={`min-h-[44px] rounded-full px-4 py-2 ring-1 ring-inset transition-colors ${
         active
           ? "bg-blue-600 text-white ring-blue-600 dark:bg-blue-500 dark:ring-blue-500"
           : "bg-white text-slate-700 ring-slate-300 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-600 dark:hover:bg-slate-700"
