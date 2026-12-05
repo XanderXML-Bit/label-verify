@@ -317,6 +317,11 @@ export default function Home() {
     // the folder-pick flow.
     const { images, apps, ignored } = partitionFolderResult(files, classifyFile);
     if (images.length !== 1 || apps.length === 0) application.clear();
+    // The pasted manifest belongs to one batch. A selection that leaves
+    // batch mode retires it, so a later batch never sends rows the
+    // reviewer last saw for different files. A replacement that stays
+    // in batch mode keeps it so the reviewer can fix and resubmit.
+    if (images.length < 2) setManifestText("");
 
     // Zero images: branch on whether we got application files.
     //   - 0 images + ≥1 apps → apps-only-pending stage so the user

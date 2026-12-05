@@ -480,3 +480,104 @@ test("accepted PNG with a MIME type and no extension keeps its preview", async (
   expect(digests[1 - i]).toBe(sha(CLAY));
   expect(digests[i]).toBe(sha(OKRA));
 });
+
+// ─── Cross-mode: a rejected batch's pasted rows never reach a later batch ──
+//
+// Replacing a rejected batch with more images keeps the pasted rows so
+// the reviewer can fix and resubmit. Replacing it with one image leaves
+// batch mode, which retires them. The single-image import and the
+// reviewer's manual edit stay in place, and the next batch request
+// carries only rows the reviewer wrote for that batch.
+
+test("a single-image correction retires the rejected batch's pasted rows", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  const img = (name: string, buffer: Buffer) => ({ name, mimeType: "image/png", buffer });
+  const csv = (name: string, lines: string) => ({
+    name,
+    mimeType: "text/csv",
+    buffer: Buffer.from(`filename,brand_name,class_type,abv_percent,country,producer\n${lines}`),
+  });
+  const row = (filename: string, brand: string) => ({ ...JSON.parse(declared(brand).toString()), filename });
+  const retired = JSON.stringify([row("front.png", "Retired batch")]);
+  const input = page.locator('input[type="file"][multiple]:not([webkitdirectory])').first();
+  const manifest = page.getByRole("textbox", { name: /Batch manifest/i });
+  const openPaste = async () => {
+    if (!(await manifest.isVisible())) await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  };
+  const submitRejected = async () => {
+    const sent = page.waitForResponse((r) => r.url().endsWith("/api/verify/batch") && r.request().method() === "POST");
+    await page.getByRole("button", { name: /Submit with pasted manifest/i }).click();
+    expect((await sent).status()).toBe(400);
+    await expect(page.getByText("Batch upload failed", { exact: true })).toBeVisible();
+  };
+
+  await page.goto("/");
+  await input.setInputFiles([img("first.png", RED), img("second.png", BLUE)]);
+  await openPaste();
+  await manifest.fill(retired);
+  await submitRejected();
+
+  // Same-batch replacement keeps the pasted rows for another attempt.
+  await input.setInputFiles([img("third.png", GREEN), img("fourth.png", ORPHAN)]);
+  await openPaste();
+  await expect(manifest).toHaveValue(retired);
+  await submitRejected();
+
+  // One image plus an ambiguous CSV leaves batch mode.
+  await input.setInputFiles([img("front.png", CLAY), csv("tie.csv", "east/front.png,East,Red,3,Italy,East\nwest/front.png,West,White,9,France,West")]);
+  await expect(page.getByText(/Multiple manifest rows match image/i)).toBeVisible();
+  const type = page.getByLabel(/Class \/ type/);
+  await type.fill("Manual edit");
+  await page
+    .getByLabel(/^Choose file…$/)
+    .setInputFiles(csv("current.csv", "back.png,Back,Other,4,Spain,Back\nfront.png,Current single,Amber,6,Canada,Current"));
+  await expect(page.getByLabel(/Brand name/i)).toHaveValue("Current single");
+  await expect(type).toHaveValue("Manual edit");
+
+  // Adding a second image starts a new batch with no pasted rows.
+  let body = "";
+  await page.route("**/api/verify/batch", async (route) => {
+    body = route.request().postDataBuffer()?.toString("latin1") ?? "";
+    await route.fulfill({ status: 400, json: { error: "Stubbed: request captured." } });
+  });
+  await input.setInputFiles(img("extra.png", STRAY));
+  await openPaste();
+  await expect(manifest).toHaveValue("");
+  const current = JSON.stringify([row("extra.png", "Current batch")]);
+  await manifest.fill(current);
+  await page.getByRole("button", { name: /Submit with pasted manifest/i }).click();
+  await expect(page.getByText("Batch upload failed", { exact: true })).toBeVisible();
+  expect(body).toContain('filename="front.png"');
+  expect(body).toContain('filename="extra.png"');
+  expect(body).toContain(current);
+  expect(body).not.toContain("Retired batch");
+});
+
+test("New batch after a finished batch starts with no pasted rows", async ({ page, request }) => {
+  test.skip(await isOfflineDemo(request), "the offline demo does not upload");
+  // Inline results are the deployed shape. They settle every row at once.
+  await page.route("**/api/verify/batch", (route) =>
+    route.fulfill({
+      json: {
+        batchId: "finished",
+        count: 1,
+        inline: true,
+        results: [{ index: 0, filename: "seal.png", upload: 0, status: "done", result: result("pass") }],
+        summary: { passed: 1, failed: 0, review: 0, errored: 0 },
+      },
+    }),
+  );
+  const images = [FILES[1], FILES[2]];
+  await page.goto("/");
+  await page.setInputFiles('input[type="file"]', images);
+  await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  const manifest = page.getByRole("textbox", { name: /Batch manifest/i });
+  await manifest.fill('[{"filename":"seal.png","brand_name":"Finished batch"}]');
+  await page.getByRole("button", { name: /Submit with pasted manifest/i }).click();
+  await expect(page.getByText("1 / 1 complete · Done")).toBeVisible();
+  await page.getByRole("button", { name: "New batch", exact: true }).click();
+  await expect(page.locator("#page-heading")).toBeFocused();
+  await page.setInputFiles('input[type="file"]', images);
+  await page.getByText(/paste a CSV\/JSON manifest/i).click();
+  await expect(manifest).toHaveValue("");
+});
