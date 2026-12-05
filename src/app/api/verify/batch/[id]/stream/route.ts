@@ -117,13 +117,14 @@ export async function GET(
             const idx = i++;
             if (idx >= job.items.length) return;
             const item = job.items[idx]!;
-            // Skip items already processed on a previous invocation
-            // (the new claimBatchProcessing/releaseBatchProcessing
-            // lifecycle prevents two streams from competing on the
-            // same job, but a single reconnect after a soft cancel
-            // can replay items 0..n−1; this short-circuit resumes
-            // from where we left off).
+            // A disconnect can happen after storage but before delivery.
             if (item.status === "done" || item.status === "error") {
+              send("item", {
+                index: item.index,
+                filename: item.filename,
+                status: item.status,
+                ...(item.status === "done" ? { result: item.result } : { error: item.error }),
+              });
               continue;
             }
             item.status = "running";

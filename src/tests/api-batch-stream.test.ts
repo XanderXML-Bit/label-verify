@@ -12,6 +12,7 @@ import {
   createBatch,
   getBatch,
   releaseBatchProcessing,
+  setItemError,
   setItemResult,
   type BatchItem,
 } from "@/lib/batch-store";
@@ -106,20 +107,35 @@ describe("/api/verify/batch/[id]/stream", () => {
     }
   });
 
-  it("skips completed items on reconnect and processes only pending work", async () => {
-    const job = createBatch([makeItem(0, "done.jpg"), makeItem(1, "pending.jpg")]);
-    setItemResult(job, 0, fakeResult("pass"));
+  it("replays stored terminal items before done and verifies only pending work", async () => {
+    const pending = makeItem(1, "pending.jpg");
+    const job = createBatch([makeItem(0, "done.jpg"), pending, makeItem(2, "error.jpg")]);
+    const storedResult = fakeResult("review");
+    const storedError = "Original verifier error";
+    setItemResult(job, 0, storedResult);
+    setItemError(job, 2, storedError);
 
     const resp = await GET(new Request("http://test.local/stream"), ctx(job.id));
     expect(resp.status).toBe(200);
-    const text = await streamText(resp);
+    const frames = (await streamText(resp)).trimEnd().split("\n\n");
 
-    expect(verifyLabelMock).toHaveBeenCalledTimes(1);
-    expect(verifyLabelMock.mock.calls[0]?.[1]).toEqual(DECLARED);
-    expect(text).toContain("event: start");
-    expect(text).toContain('"index":1');
-    expect(text).not.toContain('"index":0');
-    expect(text).toContain("event: done");
+    expect(verifyLabelMock.mock.calls).toEqual([
+      [pending.imageBytes, DECLARED, { abortSignal: expect.any(AbortSignal) }],
+    ]);
+    expect(frames[0]).toBe('event: start\ndata: {"count":3}');
+    expect(frames.at(-1)).toBe('event: done\ndata: {"passed":1,"failed":0,"review":1,"errored":1}');
+    const items = frames.slice(1, -1).map((frame) => {
+      const [event, data] = frame.split("\n");
+      expect(event).toBe("event: item");
+      return JSON.parse(data!.slice("data: ".length));
+    });
+    expect(items).toHaveLength(3);
+    expect(items).toEqual(expect.arrayContaining([
+      { index: 0, filename: "done.jpg", status: "done", result: storedResult },
+      { index: 1, filename: "pending.jpg", status: "done", result: fakeResult("pass") },
+      { index: 2, filename: "error.jpg", status: "error", error: storedError },
+    ]));
+    expect(job.doneCount).toBe(3);
   });
 
   it("deletes the batch from memory after a complete terminal stream", async () => {
