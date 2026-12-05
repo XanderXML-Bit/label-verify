@@ -34,6 +34,27 @@ function normaliseColumnName(name: string): string {
     .replace(/[\s_-]+/g, "_");
 }
 
+// An empty list means the row declares an alias but has no usable value.
+function outerFilenameValues(record: unknown): string[] | undefined {
+  if (typeof record !== "object" || record === null) return undefined;
+  const byAlias = new Map<string, string[]>();
+  for (const [key, value] of Object.entries(record)) {
+    const alias = normaliseColumnName(key);
+    if (!FILENAME_COLUMN_ALIASES.has(alias)) continue;
+    const names = byAlias.get(alias) ?? [];
+    if (value != null && typeof value !== "object") {
+      const name = String(value);
+      if (name.trim()) names.push(name);
+    }
+    byAlias.set(alias, names);
+  }
+  for (const alias of FILENAME_COLUMN_ALIASES) {
+    const names = byAlias.get(alias);
+    if (names?.length) return names;
+  }
+  return byAlias.size ? [] : undefined;
+}
+
 export type ManifestShape =
   | {
       kind: "single-row";
@@ -51,6 +72,12 @@ export type ManifestShape =
       /** The actual column name that matched the alias, if any. The
        *  pairer reads `row[filenameColumn]` to look up the image. */
       filenameColumn: string | null;
+      /** True for a filename-keyed object map. Its synthesized
+       *  `filename` field is the only filename; inner rows may carry
+       *  unrelated filename-like keys that must not override it. */
+      keyedMap?: true;
+      /** Single-image identifiers in row order, captured before flattening. */
+      filenameCandidates?: (string[] | undefined)[];
     }
   | {
       kind: "unparseable";
@@ -105,7 +132,10 @@ export function detectCsvManifestShape(text: string): ManifestShape {
  * length > 1) or a single-product application (object, or single-element
  * array). Empty arrays / non-object roots are `unparseable`.
  */
-export function detectJsonManifestShape(text: string): ManifestShape {
+export function detectJsonManifestShape(
+  text: string,
+  { captureFilenameCandidates = false } = {},
+): ManifestShape {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -116,6 +146,9 @@ export function detectJsonManifestShape(text: string): ManifestShape {
     if (parsed.length === 0) {
       return { kind: "unparseable", reason: "JSON array is empty." };
     }
+    const filenameCandidates = captureFilenameCandidates && parsed.length > 1
+      ? parsed.map(outerFilenameValues)
+      : undefined;
     // Coerce each element into a Record<string, string> the pairer
     // can consume. Nested objects are flattened one level the same
     // way parseApplicationJson handles them.
@@ -137,6 +170,7 @@ export function detectJsonManifestShape(text: string): ManifestShape {
       rows,
       hasFilenameColumn: filenameColumn !== null,
       filenameColumn,
+      ...(filenameCandidates && { filenameCandidates }),
     };
   }
   if (typeof parsed === "object" && parsed !== null) {
@@ -175,6 +209,7 @@ export function detectJsonManifestShape(text: string): ManifestShape {
         rows,
         hasFilenameColumn: true,
         filenameColumn: "filename",
+        keyedMap: true,
       };
     }
     return {

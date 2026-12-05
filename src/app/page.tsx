@@ -22,7 +22,7 @@ import { SampleAffordance } from "./components/SampleAffordance";
 // by `api-queue-resolve.test.ts` + `api-queue-auth.test.ts`.
 import {
   ApplicationUpload,
-  type ApplicationParsePayload,
+  useApplicationUpload,
 } from "./components/ApplicationUpload";
 import type { Sample } from "@/lib/samples";
 import {
@@ -203,27 +203,8 @@ type Stage =
 export default function Home() {
   const [stage, setStage] = useState<Stage>({ kind: "idle" });
   const [manifestText, setManifestText] = useState("");
-  // Parsed application payload, used to prefill DeclaredForm. The
-  // monotonic `version` counter is appended to the form key so the
-  // controlled inputs re-initialise when a new file lands.
-  const [appPrefill, setAppPrefill] = useState<{
-    fields: ApplicationParsePayload["fields"];
-    source: ApplicationParsePayload["source"];
-    filename: string;
-    version: number;
-  } | null>(null);
-
-  // Background-parse status for the unified drop flow. When the user
-  // drops an image + an application file together, parseAppInBackground
-  // fires the parse asynchronously; the form opens immediately so the
-  // user can start filling manually if they prefer. This state lets us
-  // surface a "Parsing <filename>…" indicator next to the form so the
-  // user knows the fields will populate in a moment.
-  const [bgAppParse, setBgAppParse] = useState<
-    | { kind: "idle" }
-    | { kind: "parsing"; filename: string }
-    | { kind: "failed"; filename: string }
-  >({ kind: "idle" });
+  const [appPrefill, setAppPrefill] = useState<Partial<DeclaredFields>>();
+  const application = useApplicationUpload(setAppPrefill);
   // Names of extra application files the user dropped that we ignored
   // (1 image + N apps where N > 1 — we keep the stem-matched one and
   // drop the rest). UI audit blocker #2: previously this only went to
@@ -335,6 +316,7 @@ export default function Home() {
     // the helper consistent and gives us free dedupe parity with
     // the folder-pick flow.
     const { images, apps, ignored } = partitionFolderResult(files, classifyFile);
+    if (images.length !== 1 || apps.length === 0) application.clear();
 
     // Zero images: branch on whether we got application files.
     //   - 0 images + ≥1 apps → apps-only-pending stage so the user
@@ -389,12 +371,8 @@ export default function Home() {
         // image; else just take the first.
         const matched =
           apps.find((a) => stemMatches(a.name, img.name)) ?? apps[0]!;
-        // Pass the image filename so the parser can pick the matching
-        // row out of a multi-row manifest (filename-keyed JSON object,
-        // `filename`-column CSV). Without this context, a 12-row
-        // manifest dropped alongside one image would parse as the
-        // whole manifest flattened into garbage column names.
-        void parseAppInBackground(matched, img.name);
+        // The parser needs the image filename to select its manifest row.
+        void application.parse(matched, img.name, "drop");
         if (apps.length > 1) {
           // Surface the discarded apps to BOTH the developer console
           // (full provenance) AND the form UI (so the reviewer sees
@@ -463,50 +441,11 @@ export default function Home() {
             ? stage.apps
             : [];
     const merged = mergeFilesForRestage(existing, newFiles);
+    // Every picked file is already staged (for example, the same image
+    // picked again). Restaging would clear the imported manifest and
+    // the reviewer's edits for no change, so keep the current stage.
+    if (existing.length > 0 && merged.length === mergeFilesForRestage(existing, []).length) return;
     handleFiles(merged);
-  }
-
-  /** Parse an application file via /api/application/parse and feed the
-   *  result into the existing pre-fill state. Surfaces a `bgAppParse`
-   *  status the form panel can render as a "Parsing …" pill so the
-   *  user knows fields will land in a moment. Failures degrade
-   *  silently — the reviewer can still fill the form manually.
-   *
-   *  When `imageFilename` is supplied (single-image flow with a
-   *  multi-row manifest, batch flow), the route can pick the row
-   *  matching that filename out of a filename-keyed or `filename`-
-   *  column manifest instead of treating the whole file as a single
-   *  record. */
-  async function parseAppInBackground(file: File, imageFilename?: string) {
-    if (isOfflineDemoPage()) return; // never upload in the offline demo
-    setBgAppParse({ kind: "parsing", filename: file.name });
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      if (imageFilename) fd.append("imageFilename", imageFilename);
-      const res = await fetch("/api/application/parse", { method: "POST", body: fd });
-      if (!res.ok) {
-        setBgAppParse({ kind: "failed", filename: file.name });
-        return;
-      }
-      const body = (await res.json()) as ApplicationParsePayload & {
-        fields?: Partial<DeclaredFields>;
-      };
-      if (body.fields) {
-        handleApplicationParsed({
-          fields: body.fields,
-          source: body.source,
-          filename: file.name,
-          warnings: body.warnings ?? [],
-          confidence: body.confidence,
-        });
-        setBgAppParse({ kind: "idle" });
-      } else {
-        setBgAppParse({ kind: "failed", filename: file.name });
-      }
-    } catch {
-      setBgAppParse({ kind: "failed", filename: file.name });
-    }
   }
 
   /** True if two filenames share the same stem (case-insensitive). */
@@ -970,12 +909,12 @@ export default function Home() {
           ? e.country_of_origin.value
           : undefined,
     };
-    setAppPrefill((prev) => ({
-      fields,
-      source: "image-vision",
-      filename: stage.file.name,
-      version: (prev?.version ?? 0) + 1,
-    }));
+    // The label reading replaces any manifest. Abort a pending parse and
+    // drop the old document status first, so a late reply cannot
+    // overwrite these fields and the upload panel cannot name a stale
+    // source. clear() empties the prefill; the next line refills it.
+    application.clear();
+    setAppPrefill(fields);
     setStage({
       kind: "single-pending",
       file: stage.file,
@@ -1061,17 +1000,7 @@ export default function Home() {
     setManifestText("");
     setAnnouncement("");
     setStage({ kind: "idle" });
-    setAppPrefill(null);
-    setBgAppParse({ kind: "idle" });
-  }
-
-  function handleApplicationParsed(payload: ApplicationParsePayload) {
-    setAppPrefill((prev) => ({
-      fields: payload.fields,
-      source: payload.source,
-      filename: payload.filename,
-      version: (prev?.version ?? 0) + 1,
-    }));
+    application.clear();
   }
 
   return (
@@ -1181,25 +1110,6 @@ export default function Home() {
 
       {stage.kind === "single-pending" && (
         <div className="space-y-6">
-          {bgAppParse.kind === "parsing" && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="rounded-lg border-l-4 border-blue-500 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-400 dark:bg-blue-950/60 dark:text-blue-200"
-            >
-              <span aria-hidden className="mr-1">⏳</span>
-              Parsing <span className="font-mono">{bgAppParse.filename}</span> — the form will pre-fill the empty fields in a moment. Feel free to start typing; any field you fill in yourself wins over the prefill.
-            </div>
-          )}
-          {bgAppParse.kind === "failed" && (
-            <div
-              role="alert"
-              className="rounded-lg border-l-4 border-yellow-500 bg-yellow-50 p-3 text-sm text-yellow-900 dark:border-yellow-400 dark:bg-yellow-950/60 dark:text-yellow-200"
-            >
-              <span aria-hidden className="mr-1">⚠</span>
-              Couldn&apos;t auto-parse <span className="font-mono">{bgAppParse.filename}</span>. Try a different format, upload via the field below, or fill the form manually.
-            </div>
-          )}
           {ignoredApps.length > 0 && (
             <div
               role="status"
@@ -1215,7 +1125,7 @@ export default function Home() {
             </div>
           )}
           <ApplicationUpload
-            onParsed={handleApplicationParsed}
+            upload={application}
             imageFilename={stage.file.name}
           />
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -1258,7 +1168,7 @@ export default function Home() {
             </div>
             <DeclaredForm
               onSubmit={submitSingle}
-              initial={appPrefill?.fields}
+              initial={appPrefill}
               onExtractOnly={submitExtractOnly}
             />
           </div>
