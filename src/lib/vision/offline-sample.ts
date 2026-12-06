@@ -17,7 +17,7 @@
 import { GOVERNMENT_WARNING_BODY, PREFIX_FULL } from "../validation/government-warning";
 import type { Extractor, ExtractedFields, ExtractorContext, ExtractorResult } from "./types";
 
-export const OFFLINE_SAMPLE_MODEL_ID = "offline-sample-fixture";
+const OFFLINE_SAMPLE_MODEL_ID = "offline-sample-fixture";
 
 /** Which bundled image a sample uses. The REVIEW sample reuses pass.jpg. */
 export type OfflineSampleImage = "pass" | "fail";

@@ -34,7 +34,8 @@
 import type { Extractor } from "./types";
 import { GeminiFlashFullExtractor } from "./gemini";
 
-type Provider = "gemini" | "openai";
+// A resolved choice carries its key, so a provider without one cannot exist.
+type Choice = { provider: "gemini" | "openai"; apiKey: string };
 
 // Compatible with `process.env` (NodeJS.ProcessEnv has an open index
 // signature). Accepting a wider shape than a named interface lets
@@ -65,37 +66,23 @@ export type SecondOpinionEnv = {
 export async function buildSecondOpinionExtractor(
   env: SecondOpinionEnv,
 ): Promise<Extractor | null> {
-  const explicit = (env.SECOND_OPINION_PROVIDER ?? "").toLowerCase().trim();
+  const choice = resolveProvider(env);
+  if (!choice) return null;
 
-  let provider: Provider | null = null;
-  if (explicit === "gemini" || explicit === "openai") {
-    provider = explicit as Provider;
-  } else if (env.GOOGLE_API_KEY) {
-    provider = "gemini";
-  } else if (env.OPENAI_API_KEY) {
-    provider = "openai";
-  }
-
-  if (provider === "gemini") {
-    if (!env.GOOGLE_API_KEY) return null;
+  if (choice.provider === "gemini") {
     return new GeminiFlashFullExtractor({
-      apiKey: env.GOOGLE_API_KEY,
+      apiKey: choice.apiKey,
       modelVersion: env.SECOND_OPINION_MODEL, // undefined → adapter default (gemini-2.5-flash)
     });
   }
 
-  if (provider === "openai") {
-    if (!env.OPENAI_API_KEY) return null;
-    // Lazy import: keeps OpenAI SDK out of the cold-start path for
-    // deployments that only ever exercise the Gemini second-opinion.
-    const mod = await import("./openai");
-    return new mod.GPT4oMiniExtractor({
-      apiKey: env.OPENAI_API_KEY,
-      modelVersion: env.SECOND_OPINION_MODEL ?? env.MODEL_FALLBACK,
-    });
-  }
-
-  return null;
+  // Lazy import: keeps OpenAI SDK out of the cold-start path for
+  // deployments that only ever exercise the Gemini second-opinion.
+  const mod = await import("./openai");
+  return new mod.GPT4oMiniExtractor({
+    apiKey: choice.apiKey,
+    modelVersion: env.SECOND_OPINION_MODEL ?? env.MODEL_FALLBACK,
+  });
 }
 
 /**
@@ -104,8 +91,17 @@ export async function buildSecondOpinionExtractor(
  * the borderline-recheck path only to find no key is available.
  */
 export function secondOpinionAvailable(env: SecondOpinionEnv): boolean {
+  return resolveProvider(env) !== null;
+}
+
+/** Applies the resolution order above; null when the chosen key is missing. */
+function resolveProvider(env: SecondOpinionEnv): Choice | null {
+  const g = env.GOOGLE_API_KEY;
+  const o = env.OPENAI_API_KEY;
   const explicit = (env.SECOND_OPINION_PROVIDER ?? "").toLowerCase().trim();
-  if (explicit === "gemini") return !!env.GOOGLE_API_KEY;
-  if (explicit === "openai") return !!env.OPENAI_API_KEY;
-  return !!env.GOOGLE_API_KEY || !!env.OPENAI_API_KEY;
+  if (explicit === "gemini") return g ? { provider: "gemini", apiKey: g } : null;
+  if (explicit === "openai") return o ? { provider: "openai", apiKey: o } : null;
+  if (g) return { provider: "gemini", apiKey: g };
+  if (o) return { provider: "openai", apiKey: o };
+  return null;
 }
