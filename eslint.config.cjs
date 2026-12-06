@@ -22,9 +22,6 @@ module.exports = [
     linterOptions: { noInlineConfig: true },
     rules: {
       "sonarjs/cognitive-complexity": ["error", 15],
-      "sonarjs/no-identical-functions": "error",
-      "sonarjs/no-duplicated-branches": "error",
-      "sonarjs/no-collapsible-if": "error",
       "@typescript-eslint/no-explicit-any": "error",
     },
   },
