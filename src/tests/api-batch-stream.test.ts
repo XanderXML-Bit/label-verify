@@ -138,6 +138,52 @@ describe("/api/verify/batch/[id]/stream", () => {
     expect(job.doneCount).toBe(3);
   });
 
+  it("replays each stored row with exactly the fields the live row had", async () => {
+    // Index 0 passes review, index 1 errors, index 2 is an older record
+    // without an upload position. Upload 0 checks that zero is kept.
+    const items = (): Omit<BatchItem, "status">[] => [
+      { ...makeItem(0, "seal.png"), upload: 4 },
+      { ...makeItem(1, "rill.png"), upload: 0, imageBytes: Buffer.from([0x01]) },
+      makeItem(2, "legacy.png"),
+    ];
+    verifyLabelMock.mockImplementation(async (bytes: Buffer) => {
+      if (bytes[0] === 0x01) throw new Error("fixture error");
+      return fakeResult("review");
+    });
+    const itemData = async (jobId: string) =>
+      (await streamText(await GET(new Request("http://test.local/stream"), ctx(jobId))))
+        .trimEnd()
+        .split("\n\n")
+        .filter((frame) => frame.startsWith("event: item"))
+        .map((frame) => frame.split("\n")[1]!.slice("data: ".length));
+
+    const liveJob = createBatch(items());
+    const live = await itemData(liveJob.id);
+    expect(verifyLabelMock).toHaveBeenCalledTimes(3);
+    const liveByIndex = new Map(live.map((data) => [JSON.parse(data).index as number, data]));
+
+    // The same rows, stored before a disconnect and never delivered.
+    verifyLabelMock.mockClear();
+    const storedJob = createBatch(items());
+    setItemResult(storedJob, 0, fakeResult("review"));
+    setItemError(storedJob, 1, "fixture error");
+    setItemResult(storedJob, 2, fakeResult("review"));
+    const replayed = await itemData(storedJob.id);
+    expect(verifyLabelMock).not.toHaveBeenCalled();
+
+    expect(replayed).toHaveLength(3);
+    for (const data of replayed) {
+      const row = JSON.parse(data) as Record<string, unknown>;
+      const liveData = liveByIndex.get(row.index as number)!;
+      const liveRow = JSON.parse(liveData) as Record<string, unknown>;
+      expect(Object.keys(row)).toEqual(Object.keys(liveRow));
+      for (const field of Object.keys(liveRow)) {
+        expect(row[field], `index ${String(row.index)} field ${field}`).toEqual(liveRow[field]);
+      }
+      expect(data).toBe(liveData);
+    }
+  });
+
   it("deletes the batch from memory after a complete terminal stream", async () => {
     const job = createBatch([makeItem(0, "a.jpg")]);
     const resp = await GET(new Request("http://test.local/stream"), ctx(job.id));

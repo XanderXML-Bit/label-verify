@@ -34,6 +34,21 @@ function uploadField(item: BatchItem): { upload?: number } {
 }
 
 /**
+ * The "item" event for a stored terminal row. Fresh rows and rows replayed
+ * after a reconnect both use it, so a replayed row carries the same fields
+ * in the same order as the row an unbroken stream sends.
+ */
+function itemEvent(index: number, item: BatchItem) {
+  return {
+    index,
+    filename: item.filename,
+    ...uploadField(item),
+    status: item.status,
+    ...(item.status === "done" ? { result: item.result } : { error: item.error }),
+  };
+}
+
+/**
  * GET /api/verify/batch/[id]/stream
  *
  * Opens a Server-Sent Events stream. This is NOT Google's offline
@@ -60,8 +75,9 @@ function uploadField(item: BatchItem): { upload?: number } {
  * effective drain at ~40 items per stream-open (60 s / ~3 s per call
  * × 2 parallel). CONCURRENCY=2 is deliberately conservative: the
  * Gemini free-tier RPM is 15 and a single batch shares that quota
- * with any concurrent /api/verify calls. Reconnects currently
- * restart from item 0.
+ * with any concurrent /api/verify calls. A reconnect replays each
+ * stored row with the same fields a fresh row carries, without verifying
+ * it again, and verifies only the rows still pending.
  */
 export async function GET(
   req: Request,
@@ -118,13 +134,9 @@ export async function GET(
             if (idx >= job.items.length) return;
             const item = job.items[idx]!;
             // A disconnect can happen after storage but before delivery.
+            // Replay the stored row without verifying it again.
             if (item.status === "done" || item.status === "error") {
-              send("item", {
-                index: item.index,
-                filename: item.filename,
-                status: item.status,
-                ...(item.status === "done" ? { result: item.result } : { error: item.error }),
-              });
+              send("item", itemEvent(idx, item));
               continue;
             }
             item.status = "running";
@@ -139,24 +151,12 @@ export async function GET(
               });
               if (cancelled) return;
               setItemResult(job, idx, result);
-              send("item", {
-                index: idx,
-                filename: item.filename,
-                ...uploadField(item),
-                status: "done",
-                result,
-              });
+              send("item", itemEvent(idx, item));
             } catch (err) {
               if (cancelled) return;
               const msg = (err as Error).message;
               setItemError(job, idx, msg);
-              send("item", {
-                index: idx,
-                filename: item.filename,
-                ...uploadField(item),
-                status: "error",
-                error: msg,
-              });
+              send("item", itemEvent(idx, item));
             }
           }
         };
