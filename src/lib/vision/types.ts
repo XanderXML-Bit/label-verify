@@ -7,7 +7,7 @@ export type { OcrWord };
 // Wrapping every field this way lets the matcher and the UI distinguish
 // "the model is sure it is X" from "the model is guessing it is X."
 // Tiered escalation (C5) uses these confidences.
-export const FieldWithConfidenceSchema = <T extends z.ZodTypeAny>(inner: T) =>
+const FieldWithConfidenceSchema = <T extends z.ZodTypeAny>(inner: T) =>
   z.object({
     value: inner.nullable(),
     confidence: z.number().min(0).max(1),
@@ -35,7 +35,7 @@ export type ProducerAddress = z.infer<typeof ProducerAddressSchema>;
 // The Government Warning is special — see lib/validation/government-warning.ts
 // for the strict checks. Here we capture what the extractor returns; the
 // validator scores it.
-export const ExtractedGovernmentWarningSchema = z.object({
+const ExtractedGovernmentWarningSchema = z.object({
   raw_text: z.string().nullable(),
   prefix_text: z.string().nullable(),
   prefix_bbox: z

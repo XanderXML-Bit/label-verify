@@ -76,7 +76,6 @@ export default defineConfig({
         "src/lib/ocr/paddleocr.ts",
         // Pure re-export barrels — no executable logic; v8 attributes the
         // module-init lines to them and never marks them "covered".
-        "src/lib/vision/index.ts",
         "src/lib/ocr/index.ts",
         // Browser-only module: runs in the client, instrumented in DOM
         // tests under src/tests/ui/** (which use jsdom). Coverage hooks
