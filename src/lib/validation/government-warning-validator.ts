@@ -503,6 +503,3 @@ export function sizeFromMm(
 }
 
 // labelHeightMmFor lives in src/lib/matching/net-contents.ts (single source).
-
-// Re-export for convenience.
-export type { SubscoreStatus, SubscoreResult } from "./government-warning";
