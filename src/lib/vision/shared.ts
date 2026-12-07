@@ -59,13 +59,14 @@ interface FinishArgs {
 
 /** Parse, validate and price one model response. */
 export function finishExtraction(a: FinishArgs): ExtractorResult {
+  const { text } = a;
   let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(a.jsonText ?? a.text);
+    parsedJson = JSON.parse(a.jsonText ?? text);
   } catch (err) {
     throw new Error(
       `${a.errorTag}: response was not JSON: ${(err as Error).message}\n` +
-        `Raw response (first 500 chars): ${a.text.slice(0, 500)}`,
+        `Raw response (first 500 chars): ${text.slice(0, 500)}`,
     );
   }
 
@@ -78,19 +79,21 @@ export function finishExtraction(a: FinishArgs): ExtractorResult {
     );
   }
 
+  const latencyMs = performance.now() - a.start;
+  const { inputTokens, outputTokens } = a;
   return {
     fields: parsed.data,
     rawOutput: parsedJson,
-    latencyMs: performance.now() - a.start,
+    latencyMs,
     modelId: a.modelId,
     modelVersion: a.modelVersion,
     promptHash: getPromptHash(),
     cost: {
-      inputTokens: a.inputTokens,
-      outputTokens: a.outputTokens,
+      inputTokens,
+      outputTokens,
       costUsd:
-        (a.inputTokens / 1_000_000) * a.pricing.inputPer1M +
-        (a.outputTokens / 1_000_000) * a.pricing.outputPer1M,
+        (inputTokens / 1_000_000) * a.pricing.inputPer1M +
+        (outputTokens / 1_000_000) * a.pricing.outputPer1M,
     },
   };
 }

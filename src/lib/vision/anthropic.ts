@@ -91,8 +91,12 @@ class ClaudeExtractor implements Extractor {
       start,
       modelId: this.id,
       modelVersion: this.modelVersion,
-      inputTokens: response.usage.input_tokens,
-      outputTokens: response.usage.output_tokens,
+      get inputTokens() {
+        return response.usage.input_tokens;
+      },
+      get outputTokens() {
+        return response.usage.output_tokens;
+      },
       pricing: this.pricing,
     });
   }
