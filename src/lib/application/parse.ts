@@ -1,4 +1,3 @@
-import type { DeclaredFields } from "@/lib/types";
 import {
   ApplicationParseError,
   type ApplicationParseResult,
@@ -243,11 +242,5 @@ function extOf(filename: string): string {
   return base.slice(dot + 1).toLowerCase();
 }
 
-// Re-export the parse-text helper so the API route can call it directly
-// when it has already extracted text via vision-OCR on an image.
-export { parseApplicationText };
 export type { ApplicationParseResult } from "./types";
 export { ApplicationParseError } from "./types";
-
-// The DeclaredFields type is re-exported for the API route's response shaping.
-export type { DeclaredFields };
