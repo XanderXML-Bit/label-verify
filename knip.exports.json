@@ -1,0 +1,9 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "bin/**/*.{ts,js,mjs}",
+    "scripts/**/*.{ts,js,mjs}",
+    "benchmarks/results/**/*.js"
+  ],
+  "ignoreExportsUsedInFile": true
+}
