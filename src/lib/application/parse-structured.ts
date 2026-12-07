@@ -144,10 +144,3 @@ export function parseApplicationCsv(
 
   return { fields: rowToDeclared(shape.rows[0]!), warnings };
 }
-
-// Re-export ParseOptions so callers (parseApplication) can build it
-// from form input without re-declaring the shape.
-export type { ParseOptions as StructuredParseOptions };
-
-// Fallback shim for legacy callers that import only the parsers. Will
-// be removed once every consumer is on the options-aware overload.

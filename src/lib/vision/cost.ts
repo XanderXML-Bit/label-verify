@@ -33,11 +33,8 @@ export function approximateCostUsd(modelId: string | undefined): number | null {
   if (!modelId) return null;
   const direct = COST_PER_CALL_BY_MODEL[modelId];
   if (typeof direct === "number") return direct;
-  // Provider-prefix fallback: "gemini:..." → cheapest flash-lite,
-  // "openai:..." → gpt-5.4-nano cost band. These match the actual
-  // model that production rotates to when the requested model isn't
-  // available (see `src/lib/vision/index.ts` resolver), so the
-  // fallback is the same cost the system actually pays.
+  // Provider-prefix fallback for unknown sub-revisions: "gemini:..." →
+  // the flash-lite rate, "openai:..." → the gpt-5.4-nano rate.
   if (modelId.startsWith("gemini:")) return 0.00025;
   if (modelId.startsWith("openai:")) return 0.00125;
   return null;

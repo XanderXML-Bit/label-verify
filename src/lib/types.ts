@@ -52,13 +52,6 @@ export const DeclaredFieldsSchema = z.object({
 });
 export type DeclaredFields = z.infer<typeof DeclaredFieldsSchema>;
 
-// ─── VerifyRequest ──────────────────────────────────────────────────────────
-
-export const VerifyRequestSchema = z.object({
-  declared: DeclaredFieldsSchema,
-});
-export type VerifyRequest = z.infer<typeof VerifyRequestSchema>;
-
 // ─── VerifyResponse ─────────────────────────────────────────────────────────
 
 export type Verdict = "pass" | "fail" | "review";
@@ -172,16 +165,6 @@ export interface SecondOpinion {
   /** Wall-clock latency of the second-opinion call (ms). */
   latencyMs: number;
 }
-
-// ─── Review queue types ─────────────────────────────────────────────────────
-//
-// Re-exported from review-queue.ts so consumers can grab the queue shape
-// from the same module that defines VerifyResponse. The runtime definitions
-// live in review-queue.ts to keep this file pure type declarations.
-export type {
-  ReviewQueueItem,
-  ReviewResolution,
-} from "./review-queue";
 
 // ─── VerifyTrace ────────────────────────────────────────────────────────────
 //

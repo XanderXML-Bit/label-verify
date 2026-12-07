@@ -61,11 +61,10 @@ export const BUCKETS: readonly Bucket[] = [
   "true-pass",
   "true-fail",
 ] as const;
-// Note: `true-reject` is intentionally last via separate const
-// (the happy-path correct-rejection bucket — usually the largest
-// bucket on a healthy run, so it gets the summary-table treatment
-// rather than per-image listing). See BUCKETS_FULL below.
-export const BUCKETS_FULL: readonly Bucket[] = [...BUCKETS, "true-reject"] as const;
+// Note: `true-reject` is intentionally left out of BUCKETS (the
+// happy-path correct-rejection bucket — usually the largest bucket on a
+// healthy run, so it gets the summary-table treatment rather than
+// per-image listing).
 
 export function classifyBucket(input: {
   condition: Condition;
