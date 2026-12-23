@@ -62,10 +62,11 @@ interface VerifyOptions {
   /** Hard wall-clock budget for the vision call in ms. */
   visionTimeoutMs?: number;
   /**
-   * How long the Government Warning check waits for OCR after the vision
-   * call, in ms. Only the bundled demo samples set this.
+   * Keep waiting for OCR until this many ms after the request started, if
+   * that is longer than DEFAULT_OCR_WAIT_MS. Only the bundled demo samples
+   * set this.
    */
-  ocrWaitMs?: number;
+  ocrDeadlineMs?: number;
   /**
    * Override the default preprocessing behaviour. Used by tests that pass
    * tiny synthetic images and want to skip the wave-31j Lanczos upscale.
@@ -356,7 +357,10 @@ export async function verifyLabel(
     new Promise<null>((resolve) => {
       ocrRaceTimer = setTimeout(
         () => resolve(null),
-        opts.ocrWaitMs ?? DEFAULT_OCR_WAIT_MS,
+        Math.max(
+          DEFAULT_OCR_WAIT_MS,
+          (opts.ocrDeadlineMs ?? 0) - (performance.now() - startTotal),
+        ),
       );
     }),
   ]);
