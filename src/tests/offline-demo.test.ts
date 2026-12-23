@@ -61,6 +61,8 @@ import {
 import { SAMPLES } from "@/lib/samples";
 import type { VerifyResponse } from "@/lib/types";
 import { tesseractEngine } from "@/lib/ocr/tesseract";
+import { verifyLabel } from "@/lib/verify";
+import { OfflineSampleExtractor } from "@/lib/vision/offline-sample";
 
 const FAKE_KEYS = {
   GOOGLE_API_KEY: "test-google-key-not-real",
@@ -198,6 +200,49 @@ describe("offline demo /api/verify", () => {
       expect(globalThis.fetch).not.toHaveBeenCalled();
     });
   }
+
+  describe("when OCR needs 14 s", () => {
+    beforeEach(() => {
+      vi.stubEnv("LV_ENLARGE", "1");
+      vi.stubEnv("LV_MAX_EDGE", "2000");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.spyOn(tesseractEngine, "run").mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () => resolve({ text: "", words: warningWords, confidence: 0.9, latencyMs: 14_000, engine: "tesseract" }),
+              14_000,
+            );
+          }),
+      );
+    });
+    afterEach(() => vi.useRealTimers());
+
+    async function finish<T>(pending: Promise<T>): Promise<T> {
+      while (vi.mocked(tesseractEngine.run).mock.calls.length === 0) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await vi.advanceTimersByTimeAsync(14_000);
+      return pending;
+    }
+
+    it("waits, so the PASS sample still passes", async () => {
+      const res = await finish(
+        verifyPOST(new Request("http://localhost/api/verify?sample=pass", { method: "POST" })),
+      );
+      expect(((await res.json()) as VerifyResponse).verdict).toBe("pass");
+    });
+
+    it("keeps the 8 s limit for every other label", async () => {
+      const result = await finish(
+        verifyLabel(readFileSync("public/samples/pass.jpg"), firstSample().declared, {
+          extractor: new OfflineSampleExtractor("pass"),
+        }),
+      );
+      expect(result.verdict).toBe("review");
+      expect(result.governmentWarning.status).toBe("review");
+    });
+  });
 
   it.each(["/api/verify", "/api/verify?sample=unknown"])("rejects an upload to %s without reading the body", async (route) => {
     const fd = new FormData();

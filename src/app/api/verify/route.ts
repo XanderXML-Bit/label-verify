@@ -44,6 +44,9 @@ const ACCEPTED_MIME = new Set([
   PDF_MIME,
 ]);
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB (image upload ceiling)
+// A bundled sample makes no vision call, so OCR can use most of the 60 s.
+// On a slow server the PASS sample would otherwise end as REVIEW.
+const SAMPLE_OCR_WAIT_MS = 45_000;
 const RATE_LIMIT_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN ?? 60);
 
 export const POST = withRequestId(async (req, requestId) => {
@@ -357,6 +360,7 @@ async function runOfflineSample(
   try {
     const result = await verifyLabel(buffer, sample.declared, {
       recordTrace,
+      ocrWaitMs: SAMPLE_OCR_WAIT_MS,
       extractor: new OfflineSampleExtractor(
         sample.id === "fail" ? "fail" : "pass",
       ),
