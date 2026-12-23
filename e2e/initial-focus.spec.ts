@@ -1,4 +1,5 @@
 import { test, expect, devices, type Page } from "@playwright/test";
+import { isOfflineDemo } from "./demo-mode";
 
 // A fresh page load must not move focus or scroll. An earlier effect
 // focused the "Choose files" button on mount, which scrolled a 390 px
@@ -53,7 +54,9 @@ test.describe("iOS user agent (iPhone 13)", () => {
 
   test("no focus or scroll on load; chooser moves focus in and back out", async ({
     page,
+    request,
   }) => {
+    test.skip(await isOfflineDemo(request), "the offline demo has no file picker");
     await page.goto("/");
     const trigger = page.getByRole("button", { name: CHOOSE_FILES });
     // On iOS the trigger becomes a menu button after its mount effect runs.

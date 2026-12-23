@@ -61,7 +61,10 @@ try {
       await context.route('**/api/**', route => route.abort());
       const page = await context.newPage();
       await page.goto(process.env.QA_URL ?? 'http://127.0.0.1:3124', { waitUntil: 'domcontentloaded' });
-      await page.getByText('Choose folder', { exact: true }).waitFor();
+      await page.getByRole('button', { name: /PASS sample/ }).waitFor();
+      // The default build is the offline demo. It must not offer a picker it refuses.
+      assert.equal(await page.getByRole('button', { name: /Choose (files|folder)/ }).count(), 0,
+        'The offline demo must not offer file pickers');
       await page.evaluate(theme => document.documentElement.setAttribute('data-theme', theme), theme);
       for (const mode of ['Simple', 'Detailed']) {
         await page.getByRole('button', { name: mode, exact: true }).click();
@@ -71,7 +74,7 @@ try {
           rules: { 'label-content-name-mismatch': { enabled: true } },
         }));
         const scoped = await page.evaluate(async () => window.axe.run({ include: [
-          'body > header', 'footer', '[aria-label="Label upload area"]',
+          'body > header', 'footer', 'main',
         ] }, { rules: { 'label-content-name-mismatch': { enabled: true } } }));
         const data = await page.evaluate(() => {
           const targets = [...document.querySelectorAll('body > header button, footer a')].filter(e => e.checkVisibility()).map(e => {

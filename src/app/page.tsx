@@ -28,6 +28,7 @@ import type { Sample } from "@/lib/samples";
 import {
   OFFLINE_DEMO_MESSAGE,
   OFFLINE_UPLOAD_BLOCKED,
+  RUN_LOCALLY_URL,
   isOfflineDemoPage,
 } from "@/lib/demo-copy";
 import { compressImageInBrowser } from "@/lib/client-compress";
@@ -1085,7 +1086,21 @@ export default function Home() {
               {OFFLINE_UPLOAD_BLOCKED}
             </p>
           )}
-          <UploadZone onFiles={handleFiles} />
+          {/* The public demo cannot read a visitor's own label, so it
+              does not offer the file pickers. handleFiles still refuses
+              files there as a second guard. */}
+          <div className="demo-live-only">
+            <UploadZone onFiles={handleFiles} />
+          </div>
+          <p className="demo-offline-only text-sm text-slate-600 dark:text-slate-300">
+            Want to check your own label?{" "}
+            <a
+              href={RUN_LOCALLY_URL}
+              className="inline-flex min-h-[44px] items-center font-medium text-blue-700 underline underline-offset-2 dark:text-blue-300"
+            >
+              Run Label Verify on your computer
+            </a>
+          </p>
           {/* Review queue panel intentionally removed from the public
               idle screen — it required a DEBUG_TOKEN access code that
               confused non-operator visitors. Operators with the token

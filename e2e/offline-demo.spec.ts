@@ -41,6 +41,24 @@ test.describe("Offline demo", () => {
     expect(providerRequests).toEqual([]);
   });
 
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    test(`offers no file picker the demo would refuse at ${viewport.width}px`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.goto("/");
+      await expect(page.getByRole("button", { name: /PASS sample/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Choose (files|folder)/ })).toHaveCount(0);
+      await expect(page.getByText(/Drop a label image/)).toBeHidden();
+      await expect(
+        page.getByRole("link", { name: "Run Label Verify on your computer" }),
+      ).toHaveAttribute("href", /label-verify#run-it-locally$/);
+    });
+  }
+
+  // The pickers are hidden here, so these cases drive the hidden zone
+  // directly to prove the second guard still refuses files.
   for (const file of [
     { name: "my-label.png", type: "image/png", content: "synthetic image" },
     { name: "my-label.json", type: "application/json", content: '{"brand_name":"Visitor Brand"}' },
@@ -59,8 +77,8 @@ test.describe("Offline demo", () => {
         transfer.items.add(new File([content], name, { type }));
         return transfer;
       }, file);
-      const uploadArea = page.getByRole("region", { name: "Label upload area" });
-      await uploadArea.getByRole("button", { name: /^Choose files:/ }).dispatchEvent("drop", { dataTransfer });
+      const uploadArea = page.getByRole("region", { name: "Label upload area", includeHidden: true });
+      await uploadArea.getByRole("button", { name: /^Choose files:/, includeHidden: true }).dispatchEvent("drop", { dataTransfer });
       await expect(page.getByTestId("offline-upload-blocked")).toHaveText(
         "This demo runs on the three samples. Your file was not uploaded.",
       );
