@@ -56,16 +56,18 @@ test.describe("iOS user agent (iPhone 13)", () => {
     page,
     request,
   }) => {
-    test.skip(await isOfflineDemo(request), "the offline demo has no file picker");
+    const offline = await isOfflineDemo(request);
     await page.goto("/");
     const trigger = page.getByRole("button", { name: CHOOSE_FILES });
     // On iOS the trigger becomes a menu button after its mount effect runs.
-    await expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    if (!offline) await expect(trigger).toHaveAttribute("aria-haspopup", "menu");
     await waitForHydration(page);
 
     const onLoad = await focusAndScroll(page);
     expect(onLoad.scrollY).toBe(0);
     expect(onLoad.active).toBe("BODY");
+    // The offline demo has no file picker to open.
+    if (offline) return;
 
     await trigger.click();
     await expect(trigger).toHaveAttribute("aria-expanded", "true");

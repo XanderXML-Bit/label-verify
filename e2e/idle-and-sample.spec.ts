@@ -35,9 +35,9 @@ test.describe("Idle screen", () => {
       page.getByRole("heading", { name: /Verify a label against application data/i }),
     ).toBeVisible();
     // The keyless public demo cannot read a visitor's own label.
-    await expect(
-      page.getByRole("region", { name: /Label upload area/i }),
-    ).toHaveCount(offline ? 0 : 1);
+    const uploadArea = page.getByRole("region", { name: /Label upload area/i });
+    if (offline) await expect(uploadArea).toBeHidden();
+    else await expect(uploadArea).toBeVisible();
     await expect(page.getByRole("region", { name: /Try a sample/i })).toBeVisible();
     // "About this prototype" expander is detailed-only; the
     // beforeEach above primed detailed mode, so it should be visible.
@@ -61,9 +61,9 @@ test.describe("Idle screen", () => {
       page.getByRole("heading", { name: /Verify a label against application data/i }),
     ).toBeVisible();
     // The keyless public demo cannot read a visitor's own label.
-    await expect(
-      page.getByRole("region", { name: /Label upload area/i }),
-    ).toHaveCount(offline ? 0 : 1);
+    const uploadArea = page.getByRole("region", { name: /Label upload area/i });
+    if (offline) await expect(uploadArea).toBeHidden();
+    else await expect(uploadArea).toBeVisible();
     // Sample affordance is .detailed-only — hidden via
     // `display:none !important` in simple mode.
     // Keyless public demo: uploads are off, so the samples stay visible

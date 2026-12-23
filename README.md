@@ -50,7 +50,7 @@ npm run dev
 
 Open [localhost:3000](http://localhost:3000) and choose a sample. The default setup uses the recorded samples.
 
-To check your own label, copy `.env.example` to `.env.local`. In that file, uncomment `LABEL_VERIFY_LIVE_MODELS=1` and set `GOOGLE_API_KEY` to your key. Then restart the development server. The key's owner pays for the model calls. See the [deployment guide](docs/DEPLOYMENT.md) for the other settings.
+To check your own label, copy `.env.example` to `.env.local`. In that file, uncomment `LABEL_VERIFY_LIVE_MODELS=1` and set `GOOGLE_API_KEY` to your key. Then restart the development server. Google may bill the key's project for the model calls. See the [deployment guide](docs/DEPLOYMENT.md) for the other settings.
 
 ## Tests
 
