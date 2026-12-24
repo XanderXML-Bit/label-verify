@@ -105,18 +105,24 @@ export async function validateGovernmentWarning(input: {
   const bold: SubscoreResult = boldBody
     ? { status: "review", confidence: 0.5 }
     : prefixBold;
-  const size = scoreSize(
+  const sizeEstimate = scoreSize(
     extracted.prefix_bbox,
     imageDimsPx,
     declaredNetContents,
     sizeMeasurement,
   );
 
-  const status = aggregateStatus([text.status, caps.status, bold.status, size.status]);
+  // A photo has no physical scale, and the weight comparison only says the
+  // prefix is heavier than the body, not that the body is regular. Neither
+  // can be confirmed here, so neither may pass.
+  const size = atMostReview(sizeEstimate);
+  const boldChecked = atMostReview(bold);
+
+  const status = aggregateStatus([text.status, caps.status, boldChecked.status, size.status]);
   const confidence = Math.min(
     text.confidence,
     caps.confidence,
-    bold.confidence,
+    boldChecked.confidence,
     size.confidence,
   );
 
@@ -142,60 +148,27 @@ export async function validateGovernmentWarning(input: {
       lines.push('The text after "GOVERNMENT WARNING" looks bold, and only those two words may be bold (27 CFR §16.22(a)(2)). A person should check.');
     } else if (bold.status === "fail") {
       lines.push('"GOVERNMENT WARNING" must be in bold type (27 CFR §16.22(a)(2)), and on this label it does not look bold.');
-    } else if (bold.status === "review") {
-      lines.push('It could not be confirmed that "GOVERNMENT WARNING" is in bold type; a person should check.');
+    } else if (boldChecked.status === "review") {
+      lines.push('This tool cannot confirm from a photo that only "GOVERNMENT WARNING" is in bold type (27 CFR §16.22(a)(2)); a person should check.');
     }
     if (size.status === "fail") {
       lines.push("The warning type is smaller than the minimum size for this container (27 CFR §16.22(b)).");
     } else if (size.status === "review") {
-      lines.push("It could not be confirmed that the warning type meets the minimum size (27 CFR §16.22(b)); a person should check.");
+      lines.push("This tool cannot measure type size from a photo; a person should check the minimum size (27 CFR §16.22(b)).");
     }
     reason = lines.join(" ");
-  }
-
-  // Wave-35c — non-trivial PASS reasoning for the Government Warning.
-  // The GW field is the most regulator-scrutinised on a TTB label
-  // (27 CFR §16.21 / §16.22) so when a PASS is non-trivial — at
-  // least one of the four subscores came in below 0.95 confidence,
-  // OR the bold check fell back to a non-classical-CV path — we
-  // surface a one-line summary describing WHICH signals corroborated
-  // the verdict. All-high-confidence PASSes (all four subscores
-  // ≥ 0.95 confidence) emit no passReason — there's nothing
-  // interesting to narrate.
-  let passReason: string | undefined;
-  if (status === "pass") {
-    const minSubConf = Math.min(
-      text.confidence,
-      caps.confidence,
-      bold.confidence,
-      size.confidence,
-    );
-    if (minSubConf < 0.95) {
-      const subParts: string[] = [];
-      subParts.push(
-        `text ${text.status === "pass" ? "exact" : text.status} (${text.confidence.toFixed(2)})`,
-      );
-      subParts.push(
-        `caps ${caps.status === "pass" ? "PASS" : caps.status} (${caps.confidence.toFixed(2)})`,
-      );
-      subParts.push(
-        `bold ${bold.status === "pass" ? "PASS" : bold.status} (${bold.confidence.toFixed(2)})`,
-      );
-      subParts.push(
-        `size ${size.status === "pass" ? "PASS" : size.status} (${size.confidence.toFixed(2)})`,
-      );
-      passReason =
-        `All four §16.21/§16.22 subscores accepted: ${subParts.join("; ")}.`;
-    }
   }
 
   return {
     status,
     confidence,
-    subscores: { text, caps, bold, size },
+    subscores: { text, caps, bold: boldChecked, size },
     reason,
-    ...(passReason ? { passReason } : {}),
   };
+}
+
+function atMostReview(result: SubscoreResult): SubscoreResult {
+  return result.status === "pass" ? { ...result, status: "review" } : result;
 }
 
 // ─── text subscore ──────────────────────────────────────────────────────────
