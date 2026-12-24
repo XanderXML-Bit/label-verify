@@ -5,15 +5,13 @@ import {
   PREFIX_BOLD_TARGET,
   PREFIX_FULL,
   SEPARATOR_BETWEEN_PREFIX_AND_BODY,
-  MIN_TYPE_HEIGHT_MM_LARGE,
-  MIN_TYPE_HEIGHT_MM_SMALL,
-  SMALL_CONTAINER_THRESHOLD_ML,
   BOLD_RATIO_PASS,
   BOLD_RATIO_FAIL,
   type GovernmentWarningCheck,
   type SubscoreResult,
   type SubscoreStatus,
   aggregateStatus,
+  minTypeHeightMm,
   isPrefixAllCaps,
   normalizeForTextMatch,
   canonicalStatement,
@@ -462,8 +460,7 @@ function scoreSize(
   const assumedLabelHeightMm = labelHeightMmFor(declaredNetContents);
   const pxPerMm = longEdgePx / assumedLabelHeightMm;
   const prefixMm = bbox.height / pxPerMm;
-  const isSmallContainer = toMl(declaredNetContents) <= SMALL_CONTAINER_THRESHOLD_ML;
-  const minMm = isSmallContainer ? MIN_TYPE_HEIGHT_MM_SMALL : MIN_TYPE_HEIGHT_MM_LARGE;
+  const minMm = minTypeHeightMm(toMl(declaredNetContents));
   return sizeFromMm(prefixMm, minMm, 0.4);
 }
 

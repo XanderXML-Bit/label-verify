@@ -751,8 +751,8 @@ export async function verifyLabel(
       // Two-model agreement on bold-pass. Restore PASS verdict.
       // No review reason added — the orchestrator's safety net cleared.
     } else {
-      // Disagreement. Stay REVIEW.
-      verdict = "review";
+      // Disagreement. Lower a PASS to REVIEW; a FAIL stays failed.
+      if (verdict !== "fail") verdict = "review";
       reviewReasons.push(
         `Government Warning bold subscore: primary model self-reported bold (no OCR pixel measurement), but second-opinion ${secondOpinion.modelId} ${soBold === "fail" ? "disagrees and reports the prefix is not bold" : "is also uncertain"}. A human reviewer should confirm.`,
       );

@@ -12,11 +12,7 @@ import sharp from "sharp";
 import type { OcrWord } from "../ocr";
 import type { NetContents } from "../vision/types";
 import { labelHeightMmFor, toMl } from "../matching/net-contents";
-import {
-  MIN_TYPE_HEIGHT_MM_LARGE,
-  MIN_TYPE_HEIGHT_MM_SMALL,
-  SMALL_CONTAINER_THRESHOLD_ML,
-} from "./government-warning";
+import { minTypeHeightMm } from "./government-warning";
 
 // ─── Prefix-word location ────────────────────────────────────────────────────
 
@@ -496,7 +492,7 @@ export function measureSizeMm(
   imageDimsPx: { width: number; height: number },
   declaredNetContents: NetContents,
 ): SizeMeasurement {
-  const minMm = minTypeHeightMm(declaredNetContents);
+  const minMm = minTypeHeightMm(toMl(declaredNetContents));
   if (prefix.length === 0) {
     return { prefixMm: 0, minMm, pass: false };
   }
@@ -506,12 +502,6 @@ export function measureSizeMm(
   const pxPerMm = longEdgePx / assumedLabelHeightMm;
   const prefixMm = pxPerMm > 0 ? prefixPx / pxPerMm : 0;
   return { prefixMm, minMm, pass: prefixMm >= minMm };
-}
-
-function minTypeHeightMm(nc: NetContents): number {
-  return toMl(nc) <= SMALL_CONTAINER_THRESHOLD_ML
-    ? MIN_TYPE_HEIGHT_MM_SMALL
-    : MIN_TYPE_HEIGHT_MM_LARGE;
 }
 
 // labelHeightMmFor imported from ../matching/net-contents (single source).

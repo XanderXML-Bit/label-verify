@@ -36,6 +36,13 @@ export const SMALL_CONTAINER_THRESHOLD_ML = 237;
 export const MIN_TYPE_HEIGHT_MM_LARGE = 2;
 /** Minimum glyph height for containers ≤ 237 ml. */
 export const MIN_TYPE_HEIGHT_MM_SMALL = 1;
+/** Minimum glyph height for containers > 3 L. */
+export const MIN_TYPE_HEIGHT_MM_OVER_3L = 3;
+
+export function minTypeHeightMm(containerMl: number): number {
+  if (containerMl <= SMALL_CONTAINER_THRESHOLD_ML) return MIN_TYPE_HEIGHT_MM_SMALL;
+  return containerMl > 3000 ? MIN_TYPE_HEIGHT_MM_OVER_3L : MIN_TYPE_HEIGHT_MM_LARGE;
+}
 
 // ─── Bold-detection thresholds (relative, not absolute) ─────────────────────
 

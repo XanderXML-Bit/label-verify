@@ -45,8 +45,9 @@ function isAllowedSpiritsStatement(statement: string): boolean {
     .replace(/\bvolume\b/g, "vol")
     .replace(/\bpercent\b/g, "%")
     .replace(/\bby\b/g, "/")
-    .replace(/\s+/g, "");
-  return /alc\/?\d+(\.\d+)?%\/vol|\d+(\.\d+)?%alc\/vol|alc\/vol\d+(\.\d+)?%/.test(s);
+    .replace(/\s+/g, " ");
+  // \b after "vol" keeps a longer word such as "volumetric" out.
+  return /alc ?\/? ?\d+(\.\d+)? ?% ?\/ ?vol\b|\d+(\.\d+)? ?% ?alc ?\/ ?vol\b|alc ?\/ ?vol ?\d+(\.\d+)? ?%/.test(s);
 }
 
 /**
@@ -60,7 +61,7 @@ export function checkSpiritsStatement(
 ): FieldComparison {
   if (cls !== "distilled_spirits" || result.status === "fail") return result;
   // "ABV" is checked first: an allowed wording beside it does not excuse it.
-  const usesAbv = statement !== null && /\ba\.?b\.?v\b/i.test(statement);
+  const usesAbv = statement !== null && /\ba\.?\s*b\.?\s*v\b/i.test(statement);
   if (!usesAbv && statement && isAllowedSpiritsStatement(statement)) return result;
   const { passReason: _passReason, ...rest } = result;
   void _passReason;

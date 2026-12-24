@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkSpiritsStatement, compareAbv } from "@/lib/matching/abv";
 import {
+  minTypeHeightMm,
   GOVERNMENT_WARNING_BODY,
   PREFIX_FULL,
 } from "@/lib/validation/government-warning";
@@ -37,13 +38,14 @@ describe("distilled spirits alcohol wording (27 CFR 5.65(b))", () => {
     "40% A.B.V.",
     "40% alc/vol ABV",
     "40% Alc./Vol. (40% ABV)",
+    "40% alc/vol (40% A. B. V.)",
   ])("fails %s and says why", (statement) => {
     const result = spirits(statement);
     expect(result.status).toBe("fail");
     expect(result.reason).toContain("ABV");
   });
 
-  it.each([null, "80 Proof", "40% vol"])("sends %s to review", (statement) => {
+  it.each([null, "80 Proof", "40% vol", "40% alc/volumetric"])("sends %s to review", (statement) => {
     expect(spirits(statement).status).toBe("review");
   });
 
@@ -113,6 +115,10 @@ describe("type weight and size", () => {
       declaredNetContents: { value: 750, unit: "ml" },
     });
     expect(gov.subscores.bold.status).toBe("fail");
+  });
+
+  it("asks for 3 mm above 3 L", () => {
+    expect([237, 750, 3000, 4000].map(minTypeHeightMm)).toEqual([1, 2, 2, 3]);
   });
 
   it("does not pass an estimate well under the minimum", () => {
