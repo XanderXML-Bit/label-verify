@@ -1,5 +1,7 @@
+import { rm } from "node:fs/promises";
 import { createWorker, type Worker } from "tesseract.js";
 import type { OcrEngine, OcrResult, OcrWord } from "./index";
+import { languageDir } from "./language";
 
 /**
  * Lazy-loaded Tesseract worker. The first call pays the WASM warmup tax
@@ -8,16 +10,36 @@ import type { OcrEngine, OcrResult, OcrWord } from "./index";
  */
 let workerPromise: Promise<Worker> | null = null;
 
-async function getWorker(): Promise<Worker> {
-  if (!workerPromise) {
-    workerPromise = (async () => {
-      const w = await createWorker("eng", undefined, {
-        // Tesseract worker logs are noisy; suppress in prod by default.
-        logger: () => undefined,
-      });
-      return w;
-    })();
-  }
+function startWorker(dir: string): Promise<Worker> {
+  // Without errorHandler, Tesseract.js throws where nothing can catch it. With
+  // one, a failed start may never settle, so reject here.
+  return new Promise<Worker>((resolve, reject) => {
+    createWorker("eng", undefined, {
+      // Read the checked file and nothing else: no download, no second copy.
+      langPath: dir,
+      cacheMethod: "none",
+      gzip: false, // names the file; gzipped content is still unpacked
+      errorHandler: reject,
+      // Tesseract worker logs are noisy; suppress in prod by default.
+      logger: () => undefined,
+    }).then(resolve, reject);
+  }).finally(() =>
+    // A folder left behind must not turn a working worker into a failed one.
+    rm(dir, { recursive: true, force: true }).catch(() => undefined),
+  );
+}
+
+function getWorker(): Promise<Worker> {
+  // Only a failed download is forgotten, so the next check tries again. A
+  // worker that fails to start stays failed: Tesseract.js gives no handle to
+  // stop its thread, and every retry would leave another one running.
+  workerPromise ??= languageDir()
+    .catch((err: unknown) => {
+      workerPromise = null;
+      console.warn(`[ocr] ${String(err)}`);
+      throw err;
+    })
+    .then(startWorker);
   return workerPromise;
 }
 
