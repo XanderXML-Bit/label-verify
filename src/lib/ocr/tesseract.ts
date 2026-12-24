@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createWorker, type Worker } from "tesseract.js";
@@ -18,20 +18,23 @@ const LANGUAGE_URL =
 const LANGUAGE_SHA256 =
   "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91";
 
+function isLanguageFile(data: Buffer): boolean {
+  return createHash("sha256").update(data).digest("hex") === LANGUAGE_SHA256;
+}
+
 // Download here, not inside the worker: a failure is then an ordinary
 // rejection, and no worker thread is started that we could not stop.
 async function languageDir(): Promise<string> {
   const dir = path.join(tmpdir(), "label-verify-ocr");
   const file = path.join(dir, "eng.traineddata");
-  try {
-    await access(file);
-  } catch {
+  // A wrong or cut-off file makes Tesseract.js 7 crash, so check the saved
+  // copy as well as the download.
+  const saved = await readFile(file).catch(() => null);
+  if (!saved || !isLanguageFile(saved)) {
     const res = await fetch(LANGUAGE_URL, { signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(`OCR language download failed: HTTP ${res.status}`);
     const data = Buffer.from(await res.arrayBuffer());
-    // Never hand the worker a wrong or cut-off file: Tesseract.js 7 crashes on
-    // one, and a saved copy would be reused by every later check.
-    if (createHash("sha256").update(data).digest("hex") !== LANGUAGE_SHA256) {
+    if (!isLanguageFile(data)) {
       throw new Error("OCR language download failed: unexpected content");
     }
     await mkdir(dir, { recursive: true });

@@ -1,6 +1,6 @@
 // A failed OCR language download must not stop the server, pass a label
 // unchecked, or stick: the next check downloads again.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -42,4 +42,15 @@ it.each([
     expect(download).toHaveBeenCalledTimes(attempt);
   }
   expect(existsSync(path.join(tmp, "label-verify-ocr", "eng.traineddata"))).toBe(false);
+});
+
+it("does not use a saved file with the wrong content", async () => {
+  mkdirSync(path.join(tmp, "label-verify-ocr"));
+  writeFileSync(path.join(tmp, "label-verify-ocr", "eng.traineddata"), "<html></html>");
+  const download = vi.fn(async () => Promise.reject(new TypeError("fetch failed")));
+  vi.stubGlobal("fetch", download);
+  const { warmupTesseract } = await import("@/lib/ocr/tesseract");
+
+  await expect(warmupTesseract()).rejects.toThrow("fetch failed");
+  expect(download).toHaveBeenCalledTimes(1);
 });
