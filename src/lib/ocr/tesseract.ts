@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { createWorker, type Worker } from "tesseract.js";
 import type { OcrEngine, OcrResult, OcrWord } from "./index";
 import { languageDir } from "./language";
@@ -22,7 +23,7 @@ function startWorker(dir: string): Promise<Worker> {
       // Tesseract worker logs are noisy; suppress in prod by default.
       logger: () => undefined,
     }).then(resolve, reject);
-  });
+  }).finally(() => rm(dir, { recursive: true, force: true }));
 }
 
 function getWorker(): Promise<Worker> {
