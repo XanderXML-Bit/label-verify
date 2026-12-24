@@ -317,7 +317,7 @@ export function SingleResult({
               >
                 <legend className="float-left w-full font-semibold">Measure these two by hand</legend>
                 <p className="clear-left pt-1 text-slate-600 dark:text-slate-300">
-                  The wording matches. A photo cannot show type size in millimetres or the weight of
+                  The wording matches. A photo cannot show type size in millimeters or the weight of
                   the text, so check both on the label.
                 </p>
                 {(
@@ -346,7 +346,7 @@ export function SingleResult({
                   )}
                 </div>
                 <p className="print-hidden mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Your ticks are kept only while this result is open. Save or download it to keep them.
+                  Your checks are kept only while this result is open. Use Save as PDF to keep them.
                 </p>
               </fieldset>
             )}

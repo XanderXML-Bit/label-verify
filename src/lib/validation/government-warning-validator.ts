@@ -137,10 +137,11 @@ export async function validateGovernmentWarning(input: {
   // a debug string ("caps=fail, bold=review"; design audit 2026-11-13).
   let reason: string | undefined;
   if (handCheckOnly && size.status !== "fail") {
-    const minimum = containerSizeUnknown
-      ? "1 mm up to 237 mL, 2 mm up to 3 L, 3 mm above 3 L; the container size is not known here"
-      : `at least ${minTypeHeightMm(toMl(declaredNetContents))} mm for this container`;
-    reason = `The wording matches the required statement. A photo cannot show two things, so measure them by hand: the type size (${minimum}) and the weight of the text (only "GOVERNMENT WARNING" in bold) (27 CFR §16.22).`;
+    // With a known size the minimum is in the hand-check checkbox label. An
+    // unknown size gets no checkbox, so the reason has to name the minimums.
+    reason = containerSizeUnknown
+      ? "The wording matches. Type size and bold need a check by hand: at least 1 mm up to 237 mL, 2 mm up to 3 L, 3 mm above 3 L; the container size is not known here (27 CFR §16.22)."
+      : "The wording matches. Type size and bold need a check by hand (27 CFR §16.22).";
   } else if (status !== "pass") {
     const lines: string[] = [];
     if (text.status === "fail" && hasLowercaseSurgeonGeneral(extracted.raw_text ?? "")) {

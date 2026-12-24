@@ -108,7 +108,7 @@ describe("verifyLabel: intelligence-first deferral", () => {
     expect(result.handCheck).toEqual({ minTypeMm: 2 });
     // The only reason left is the hand measurement: no field was deferred.
     expect(result.reviewReasons).toHaveLength(1);
-    expect(result.reviewReasons[0]).toMatch(/measure them by hand/);
+    expect(result.reviewReasons[0]).toMatch(/need a check by hand/);
   });
 
   it("REVIEW when one field's confidence sits right at the threshold floor", async () => {

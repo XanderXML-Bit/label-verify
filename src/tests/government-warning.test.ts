@@ -142,7 +142,7 @@ describe("validateGovernmentWarning", () => {
     expect(r.subscores.caps.status).toBe("pass");
     expect(r.subscores.bold.status).toBe("review");
     expect(r.subscores.size.status).toBe("review");
-    expect(r.reason).toMatch(/wording matches.*at least 2 mm.*weight/);
+    expect(r.reason).toBe("The wording matches. Type size and bold need a check by hand (27 CFR §16.22).");
   });
 
   it("PASS when the entire warning is rendered ALL CAPS (wave-23, ai-label-0002-style)", async () => {

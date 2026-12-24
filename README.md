@@ -13,7 +13,7 @@
 
 - Compares label text with the declared brand, class, alcohol content, net contents, producer, and country of origin.
 - Checks the Government Warning for required text and capitalization, and flags problems it can see with bold type.
-- Returns Fail or Review with reasons by field. It does not pass a label on its own, because one photo cannot show the type size in millimetres or the weight of the text (27 CFR §16.22).
+- Returns Fail or Review with reasons by field. It does not pass a label on its own, because one photo cannot show the type size in millimeters or the weight of the text (27 CFR §16.22).
 - When those two are the only things left, you can measure them on the label and confirm both. That is recorded as your check, not the tool's. The tool's result stays Review.
 - Accepts single or batch uploads in self-hosted live-model mode. Batch input can pair files by filename or read declared data from a manifest.
 
