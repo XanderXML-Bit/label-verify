@@ -26,12 +26,19 @@ describe("distilled spirits alcohol wording (27 CFR 5.65(b))", () => {
     "Alcohol by Volume: 40%",
     "40% Alc./Vol. (80 Proof)",
     "Bottled at 40 percent alcohol by volume",
+    "ALC.40% BY VOL.",
+    "Alc./Vol.40%",
   ])("passes %s", (statement) => {
     expect(spirits(statement).status).toBe("pass");
   });
 
-  it("fails ABV and says why", () => {
-    const result = spirits("40% ABV");
+  it.each([
+    "40% ABV",
+    "40% A.B.V.",
+    "40% alc/vol ABV",
+    "40% Alc./Vol. (40% ABV)",
+  ])("fails %s and says why", (statement) => {
+    const result = spirits(statement);
     expect(result.status).toBe("fail");
     expect(result.reason).toContain("ABV");
   });
@@ -59,7 +66,7 @@ describe("Surgeon General capitals (27 CFR 16.21)", () => {
       declaredNetContents: { value: 750, unit: "ml" },
     });
 
-  it.each(["surgeon general", "Surgeon general", "surgeon General"])(
+  it.each(["surgeon general", "Surgeon general", "surgeon General", "surgeon\u200Bgeneral"])(
     "fails %s",
     async (words) => {
       const gov = await check(GOVERNMENT_WARNING_BODY.replace("Surgeon General", words));
@@ -91,6 +98,21 @@ describe("type weight and size", () => {
     });
     expect(gov.subscores.bold.status).toBe("review");
     expect(gov.reason).toContain("looks bold");
+  });
+
+  it("keeps a failing prefix failed when the body is bold too", async () => {
+    const gov = await validateGovernmentWarning({
+      extracted: {
+        raw_text: `${PREFIX_FULL} ${GOVERNMENT_WARNING_BODY}`,
+        prefix_text: PREFIX_FULL,
+        prefix_bbox: null,
+        prefix_appears_bold: false,
+        prefix_appears_caps: true,
+        body_appears_bold: true,
+      },
+      declaredNetContents: { value: 750, unit: "ml" },
+    });
+    expect(gov.subscores.bold.status).toBe("fail");
   });
 
   it("does not pass an estimate well under the minimum", () => {

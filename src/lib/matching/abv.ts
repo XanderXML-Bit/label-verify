@@ -40,7 +40,7 @@ export function abvTolerancePP(cls: ClassCategory, abv: number): number {
 function isAllowedSpiritsStatement(statement: string): boolean {
   const s = statement
     .toLowerCase()
-    .replace(/[()[\]:,“”"]|\.(?!\d)/g, " ")
+    .replace(/[()[\]:,“”"]|\.(?!\d)|(?<!\d)\./g, " ")
     .replace(/\balcohol\b/g, "alc")
     .replace(/\bvolume\b/g, "vol")
     .replace(/\bpercent\b/g, "%")
@@ -59,10 +59,12 @@ export function checkSpiritsStatement(
   statement: string | null,
 ): FieldComparison {
   if (cls !== "distilled_spirits" || result.status === "fail") return result;
-  if (statement && isAllowedSpiritsStatement(statement)) return result;
+  // "ABV" is checked first: an allowed wording beside it does not excuse it.
+  const usesAbv = statement !== null && /\ba\.?b\.?v\b/i.test(statement);
+  if (!usesAbv && statement && isAllowedSpiritsStatement(statement)) return result;
   const { passReason: _passReason, ...rest } = result;
   void _passReason;
-  if (statement && /\babv\b/i.test(statement)) {
+  if (usesAbv) {
     return {
       ...rest,
       status: "fail",

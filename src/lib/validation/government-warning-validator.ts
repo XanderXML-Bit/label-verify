@@ -100,10 +100,13 @@ export async function validateGovernmentWarning(input: {
   const text = scoreText(extracted.raw_text);
   const caps = scoreCaps(extracted.prefix_text);
   // A bold body breaks §16.22(a)(2) however much bolder the prefix is.
-  const boldBody = extracted.body_appears_bold === true;
+  // It never softens a prefix that already fails.
+  const prefixBold = scoreBold(extracted.prefix_appears_bold, boldMeasurement);
+  const boldBody =
+    extracted.body_appears_bold === true && prefixBold.status !== "fail";
   const bold: SubscoreResult = boldBody
     ? { status: "review", confidence: 0.5 }
-    : scoreBold(extracted.prefix_appears_bold, boldMeasurement);
+    : prefixBold;
   const size = scoreSize(
     extracted.prefix_bbox,
     imageDimsPx,
@@ -200,7 +203,7 @@ export async function validateGovernmentWarning(input: {
 // ─── text subscore ──────────────────────────────────────────────────────────
 
 function hasLowercaseSurgeonGeneral(raw: string): boolean {
-  const match = /\b(surgeon)\s+(general)\b/i.exec(raw.normalize("NFKC"));
+  const match = /\b(surgeon)\s+(general)\b/i.exec(raw.normalize("NFKC").replace(/[\u200B\uFEFF]/g, " "));
   return match !== null && [match[1]!, match[2]!].some((word) => !word.startsWith(word[0]!.toUpperCase()));
 }
 
