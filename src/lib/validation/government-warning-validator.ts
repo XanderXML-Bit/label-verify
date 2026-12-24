@@ -47,7 +47,7 @@ export interface ValidatorOcrContext {
  * Inputs:
  *  - `extracted`: what the vision model reported it saw.
  *  - `declaredNetContents`: needed to pick the §16.22 type-size minimum
- *    (1 mm vs 2 mm).
+ *    (1, 2 or 3 mm).
  *  - `imageDimsPx` and `prefix_bbox`: needed for the pixel→mm size check.
  *    If we can't infer a reliable pixel→mm conversion the size subscore
  *    returns REVIEW (better than a false PASS).
