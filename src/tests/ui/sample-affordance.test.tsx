@@ -40,7 +40,7 @@ describe("SampleAffordance", () => {
     render(<SampleAffordance onPick={onPick} />);
 
     const passSample = SAMPLES.find((s) => s.id === "pass")!;
-    await user.click(screen.getByRole("button", { name: /PASS sample/ }));
+    await user.click(screen.getByRole("button", { name: /MATCHING sample/ }));
 
     expect(fetch).toHaveBeenCalledWith(passSample.imageUrl);
     expect(onPick).toHaveBeenCalledTimes(1);
@@ -55,7 +55,7 @@ describe("SampleAffordance", () => {
     const user = userEvent.setup();
     const onPick = vi.fn();
     render(<SampleAffordance onPick={onPick} disabled />);
-    const btn = screen.getByRole("button", { name: /PASS sample/ });
+    const btn = screen.getByRole("button", { name: /MATCHING sample/ });
     expect(btn).toBeDisabled();
     // Clicking a disabled button is a no-op in the DOM, but verify the
     // guard inside `activate` would also short-circuit the fetch.

@@ -149,7 +149,8 @@ describe("verifyLabel — cross-provider fallback (G1 audit pin)", () => {
       extractor: throwingPrimary("primary 503"),
     });
     expect(result.fallbackUsed).toBe("gpt-5.4-nano");
-    expect(result.verdict).toBe("pass");
+    expect(result.verdict).toBe("review");
+    expect(result.handCheck).toEqual({ minTypeMm: 2 });
     expect(fallbackExtractMock).toHaveBeenCalledOnce();
   });
 

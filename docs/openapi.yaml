@@ -153,6 +153,16 @@ components:
             country_of_origin: { $ref: "#/components/schemas/FieldComparison" }
         governmentWarning:
           $ref: "#/components/schemas/GovernmentWarning"
+        handCheck:
+          type: object
+          description: |
+            Present only when type size and text weight are the only things
+            left before the label could pass, the photo read as `good`, and
+            any second opinion that was asked for answered and agreed. A
+            person can measure both. `verdict` stays `review`.
+          required: [minTypeMm]
+          properties:
+            minTypeMm: { type: number, enum: [1, 2, 3] }
         extracted:
           type: object
           description: Raw extractor output (per-field with confidence).

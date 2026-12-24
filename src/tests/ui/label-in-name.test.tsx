@@ -86,7 +86,7 @@ describe("SampleAffordance — label in name", () => {
     });
     // The three verdict labels are each present exactly once.
     const names = buttons.map((b) => accessibleName(b, "button"));
-    for (const label of ["PASS sample", "FAIL sample", "REVIEW sample"]) {
+    for (const label of ["MATCHING sample", "FAIL sample", "REVIEW sample"]) {
       expect(names.filter((n) => n.includes(label))).toHaveLength(1);
     }
   });
@@ -116,7 +116,7 @@ describe("SampleAffordance — label in name", () => {
     expect(failBtn!.getAttribute("aria-busy")).toBeNull();
     expect(reviewBtn!.getAttribute("aria-busy")).toBeNull();
     const pendingName = accessibleName(passBtn!, "button");
-    expect(pendingName).toContain("PASS sample");
+    expect(pendingName).toContain("MATCHING sample");
     expect(normalize(pendingName)).toContain(normalize(visibleText(passBtn!)));
     expect(pendingName).not.toMatch(/loading/i);
 

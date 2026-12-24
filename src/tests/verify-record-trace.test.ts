@@ -126,7 +126,8 @@ describe("verifyLabel — recordTrace sink", () => {
     expect(t.preprocessedDims.w).toBeGreaterThan(0);
     expect(t.preprocessedDims.h).toBeGreaterThan(0);
     expect(t.declared.brand_name).toBe("Stone's Throw Brewing");
-    expect(t.response.verdict).toBe("pass");
+    expect(t.response.verdict).toBe("review");
+    expect(t.response.handCheck).toEqual({ minTypeMm: 2 });
   });
 
   it("swallows a throwing sink — verify still returns a valid response", async () => {
@@ -157,6 +158,7 @@ describe("verifyLabel — recordTrace sink", () => {
       },
     );
     expect(throwingSink).toHaveBeenCalledOnce();
-    expect(response.verdict).toBe("pass");
+    expect(response.verdict).toBe("review");
+    expect(response.handCheck).toEqual({ minTypeMm: 2 });
   });
 });

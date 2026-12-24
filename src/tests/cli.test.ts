@@ -130,14 +130,14 @@ describe("labelverify CLI — samples command", () => {
     expect(ids).toContain("fail");
     expect(ids).toContain("review");
     const verdicts = parsed.map((s) => s.expectedVerdict);
-    expect(verdicts).toEqual(expect.arrayContaining(["pass", "fail", "review"]));
+    expect(verdicts).toEqual(["review", "fail", "review"]);
   });
 
   it("emits human-readable output by default", () => {
     const r = runCli(["samples"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("Bundled samples:");
-    expect(r.stdout).toContain("expected=pass");
+    expect(r.stdout).toContain("expected=review");
     expect(r.stdout).toContain("expected=fail");
     expect(r.stdout).toContain("expected=review");
   });

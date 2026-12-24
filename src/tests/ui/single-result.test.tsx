@@ -200,3 +200,41 @@ describe("SingleResult", () => {
     expect(text).toContain("Country: Pass");
   });
 });
+
+describe("SingleResult hand check", () => {
+  const offered = (): VerifyResponse => ({
+    ...passingResponse(),
+    verdict: "review",
+    handCheck: { minTypeMm: 3 },
+  });
+  const view = (result: VerifyResponse) => (
+    <SingleResult result={result} imagePreviewUrl="blob:fake" onAnother={() => {}} />
+  );
+
+  it("shows the person's Pass only after both ticks, and keeps the tool result at Review", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(view(offered()));
+    const size = screen.getByRole("checkbox", { name: /at least 3 mm/ });
+    const weight = screen.getByRole("checkbox", { name: /is bold and the rest of the warning is not/ });
+    expect(size).not.toBeChecked();
+    expect(weight).not.toBeChecked();
+
+    await user.click(size);
+    expect(screen.queryByText("Your check: Pass")).toBeNull();
+    await user.click(weight);
+    expect(screen.getByText("Your check: Pass")).toBeInTheDocument();
+    expect(screen.getByTestId("hand-check")).toHaveTextContent("This is your check, not the tool’s");
+    expect(screen.getByRole("group", { name: "Check result: REVIEW" })).toBeInTheDocument();
+
+    // Another label's result starts unticked.
+    rerender(view(offered()));
+    expect(screen.queryByText("Your check: Pass")).toBeNull();
+    for (const box of screen.getAllByRole("checkbox")) expect(box).not.toBeChecked();
+  });
+
+  it.each(["review", "fail"] as const)("offers nothing on a %s result without handCheck", (verdict) => {
+    render(view({ ...passingResponse(), verdict }));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText("Your check: Pass")).toBeNull();
+  });
+});

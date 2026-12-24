@@ -9,7 +9,7 @@ interface SampleAffordanceProps {
 }
 
 /**
- * "Try a sample" affordance — three buttons, one per expected verdict.
+ * "Try a sample" affordance — three buttons, each with its expected result.
  * Fetches the static sample image, packages it as a File, and hands it to
  * the parent with the matching declared-fields payload pre-populated.
  *
@@ -59,7 +59,7 @@ export function SampleAffordance({ onPick, disabled }: SampleAffordanceProps) {
       </h3>
       <p className="demo-live-only mt-1 text-sm text-slate-600 dark:text-slate-300">
         Pre-populated examples so you can see end-to-end results without
-        filling the form. One of each verdict type.
+        filling the form. One matches, one fails and one needs a closer look.
       </p>
       {error ? (
         <div
@@ -94,19 +94,12 @@ export function SampleAffordance({ onPick, disabled }: SampleAffordanceProps) {
             </span>
             <span className="text-sm font-medium text-slate-800 dark:text-slate-100">{s.label}</span>
             <span className="text-xs text-slate-600 dark:text-slate-400">{s.shortDescription}</span>
-            {s.expectedVerdict !== "pass" && (
-              <span
-                id={`sample-note-${s.id}`}
-                className="text-xs italic text-slate-500 dark:text-slate-400"
-              >
-                Look for:&nbsp;{lookForHint(s)}
-              </span>
-            )}
-            {s.expectedVerdict === "pass" && (
-              <span id={`sample-note-${s.id}`} className="sr-only">
-                {s.expectedNote}
-              </span>
-            )}
+            <span
+              id={`sample-note-${s.id}`}
+              className="text-xs italic text-slate-500 dark:text-slate-400"
+            >
+              Look for:&nbsp;{lookForHint(s)}
+            </span>
           </button>
           );
         })}
@@ -132,12 +125,12 @@ function verdictRing(v: Sample["expectedVerdict"]): string {
 // for the title tooltip and aria-label.
 function lookForHint(s: Sample): string {
   switch (s.id) {
+    case "pass":
+      return "size and weight, measured by hand";
     case "fail":
       return "title-case warning prefix";
     case "review":
       return "label says \"Pilsner\", application says \"Lager\"";
-    default:
-      return s.expectedNote;
   }
 }
 

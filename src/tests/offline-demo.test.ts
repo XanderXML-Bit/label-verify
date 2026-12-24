@@ -191,6 +191,7 @@ describe("offline demo /api/verify", () => {
       const nonPass = Object.values(body.fields).filter((f) => f.status !== "pass").map((f) => f.field);
       expect(nonPass).toEqual(sample.id === "review" ? ["class_type"] : []);
       if (sample.id === "fail") expect(body.governmentWarning.subscores.caps.status).toBe("fail");
+      expect(body.handCheck).toEqual(sample.id === "pass" ? { minTypeMm: 2 } : undefined);
       expect(body.offlineDemo?.sampleId).toBe(sample.id);
       expect(body.offlineDemo?.note).toMatch(/No AI model was called/);
       expect(body.modelId).toBe("offline-sample-fixture");
@@ -226,11 +227,14 @@ describe("offline demo /api/verify", () => {
       return pending;
     }
 
-    it("waits, so the PASS sample still passes", async () => {
+    it("waits, so the matching sample is checked with OCR", async () => {
       const res = await finish(
         verifyPOST(new Request("http://localhost/api/verify?sample=pass", { method: "POST" })),
       );
-      expect(((await res.json()) as VerifyResponse).verdict).toBe("pass");
+      const body = (await res.json()) as VerifyResponse;
+      expect(body.handCheck).toEqual({ minTypeMm: 2 });
+      // 0.6 is the OCR size estimate; without OCR it is 0.4.
+      expect(body.governmentWarning.subscores.size.confidence).toBe(0.6);
     });
 
     it("keeps the 8 s limit for every other label", async () => {
@@ -241,6 +245,7 @@ describe("offline demo /api/verify", () => {
       );
       expect(result.verdict).toBe("review");
       expect(result.governmentWarning.status).toBe("review");
+      expect(result.governmentWarning.subscores.size.confidence).toBe(0.4);
     });
   });
 

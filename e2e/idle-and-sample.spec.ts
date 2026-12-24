@@ -3,7 +3,7 @@ import { isOfflineDemo } from "./demo-mode";
 
 // ─── E2E: idle screen + sample affordance ──────────────────────────────────
 //
-// Covers the two-affordance idle screen and the "PASS sample"
+// Covers the two-affordance idle screen and the "MATCHING sample"
 // happy path through the verification pipeline. If this fails, the demo
 // is broken in a way every reviewer will see on first contact.
 //
@@ -123,9 +123,9 @@ test.describe("Sample affordance", () => {
     });
   });
 
-  test("PASS sample reaches a PASS verdict", async ({ page }) => {
+  test("matching sample gives REVIEW until a person checks size and weight", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: /PASS sample/ }).click();
+    await page.getByRole("button", { name: /MATCHING sample/ }).click();
     await expect(
       page.getByRole("region", { name: /Verification result/i }),
     ).toBeVisible({ timeout: 30_000 });
@@ -137,7 +137,16 @@ test.describe("Sample affordance", () => {
       .locator('[aria-label^="Verdict "]')
       .first()
       .getAttribute("aria-label");
-    expect(chip).toBe("Verdict PASS");
+    expect(chip).toBe("Verdict REVIEW");
+
+    await page.getByRole("checkbox", { name: /at least 2 mm/ }).check();
+    await expect(page.getByText("Your check: Pass")).toBeHidden();
+    await page.getByRole("checkbox", { name: /is bold and the rest/ }).check();
+    await expect(page.getByText("Your check: Pass")).toBeVisible();
+    await expect(page.locator('[aria-label^="Verdict "]').first()).toHaveAttribute(
+      "aria-label",
+      "Verdict REVIEW",
+    );
   });
 
   test("FAIL sample reaches a FAIL verdict (title-case Gov-Warning prefix)", async ({

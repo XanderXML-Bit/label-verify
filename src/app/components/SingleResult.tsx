@@ -74,6 +74,10 @@ export function SingleResult({
   // emphasis on FAIL rows comes from `FieldRow` below.
   const fields = useMemo(() => orderedFields(result), [result]);
   const gov = result.governmentWarning;
+  // The reviewer's ticks belong to one result; a different result starts blank.
+  const [ticks, setTicks] = useState({ result, size: false, weight: false });
+  const hand = ticks.result === result ? ticks : { result, size: false, weight: false };
+  const handConfirmed = Boolean(result.handCheck) && hand.size && hand.weight;
   // Audit-trail metadata (wave-34). The reviewer id is read from
   // localStorage (set in the header by ReviewerBadge); the timestamp
   // is captured at first paint of this result panel — so the audit
@@ -160,6 +164,12 @@ export function SingleResult({
             <dt className="inline font-semibold">Check result: </dt>
             <dd className="inline">{verdictWord}</dd>
           </div>
+          {handConfirmed ? (
+            <div>
+              <dt className="inline font-semibold">Reviewer&rsquo;s hand check: </dt>
+              <dd className="inline">PASS (confirmed by the reviewer, not the tool)</dd>
+            </div>
+          ) : null}
           {filename ? (
             <div>
               <dt className="inline font-semibold">Label file: </dt>
@@ -300,6 +310,46 @@ export function SingleResult({
                   : "Some fields were hard to read. A clearer photo may help."}
               </p>
             )}
+            {result.handCheck && (
+              <fieldset
+                data-testid="hand-check"
+                className="mt-3 border-t border-slate-200 pt-3 text-sm text-slate-800 dark:border-slate-700 dark:text-slate-100"
+              >
+                <legend className="float-left w-full font-semibold">Measure these two by hand</legend>
+                <p className="clear-left pt-1 text-slate-600 dark:text-slate-300">
+                  The wording matches. A photo cannot show type size in millimeters or the weight of
+                  the text, so check both on the label.
+                </p>
+                {(
+                  [
+                    ["size", `I measured the warning type: it is at least ${result.handCheck.minTypeMm} mm.`],
+                    ["weight", "“GOVERNMENT WARNING” is bold and the rest of the warning is not."],
+                  ] as const
+                ).map(([key, text]) => (
+                  <label key={key} className="flex min-h-[44px] cursor-pointer items-center gap-3 py-1">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5 shrink-0"
+                      checked={hand[key]}
+                      onChange={(e) => setTicks({ ...hand, [key]: e.target.checked })}
+                    />
+                    <span>{text}</span>
+                  </label>
+                ))}
+                <div role="status">
+                  {handConfirmed && (
+                    <p className="mt-2 rounded-md border-l-4 border-slate-500 bg-slate-100 p-3 dark:border-slate-400 dark:bg-slate-800">
+                      <strong className="block">Your check: Pass</strong>
+                      You confirmed both by hand. This is your check, not the tool&rsquo;s. The
+                      tool&rsquo;s result stays Review.
+                    </p>
+                  )}
+                </div>
+                <p className="print-hidden mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Your checks are kept only while this result is open. Use Save as PDF to keep them.
+                </p>
+              </fieldset>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -324,14 +374,6 @@ export function SingleResult({
               {gov.reason && (
                 <p className="mt-1 text-slate-600 dark:text-slate-300">
                   {gov.reason}
-                </p>
-              )}
-              {/* Wave-35c: non-trivial GW PASS narration. Only fires
-                  when at least one subscore came in <0.95 confidence
-                  (the all-high-confidence case stays unnarrated). */}
-              {gov.status === "pass" && gov.passReason && (
-                <p className="detailed-only mt-1 text-xs italic text-slate-500 dark:text-slate-400">
-                  {gov.passReason}
                 </p>
               )}
             </div>
@@ -683,6 +725,7 @@ export function SingleResult({
                     reviewer: reviewerAtVerifyTime || undefined,
                     verifiedAtIso,
                     clientTimings,
+                    handCheckConfirmed: handConfirmed,
                   }),
                   "application/json",
                 );
@@ -698,7 +741,7 @@ export function SingleResult({
                 const stem = safeStem(filename ?? "label-verify-result");
                 triggerDownload(
                   `${stem}-result.csv`,
-                  singleResultToCsv(filename ?? stem, result),
+                  singleResultToCsv(filename ?? stem, result, handConfirmed),
                   "text/csv",
                 );
               }}

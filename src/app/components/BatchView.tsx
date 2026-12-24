@@ -481,6 +481,8 @@ export function BatchView({
 
       {drilled && drilled.status === "done" && (
         <DrilldownPanel
+          // A new panel per row, so one row's ticks never come back.
+          key={drilled.index}
           row={drilled}
           onClose={() => setDrilledIndex(null)}
           previewUrl={
@@ -610,6 +612,7 @@ function DrilldownPanel({
           result={row.result}
           imagePreviewUrl={previewUrl}
           onAnother={onClose}
+          filename={row.filename}
         />
       </div>
     </div>

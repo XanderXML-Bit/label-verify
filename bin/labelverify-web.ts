@@ -489,7 +489,7 @@ async function cmdHealth(args: Args): Promise<void> {
 // src/lib/samples.ts:97-121 for the canonical metadata. We mirror it
 // here so this CLI lists the same three affordances the GUI offers.
 const SAMPLES = [
-  { id: "pass", expectedVerdict: "pass", path: "/samples/pass.jpg" },
+  { id: "pass", expectedVerdict: "review", path: "/samples/pass.jpg" },
   { id: "fail", expectedVerdict: "fail", path: "/samples/fail.jpg" },
   { id: "review", expectedVerdict: "review", path: "/samples/pass.jpg" },
 ] as const;

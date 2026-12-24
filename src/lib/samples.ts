@@ -28,12 +28,12 @@ export const SAMPLES: readonly Sample[] = [
     // Visual inspection confirmed the compliant warning and primary fields on
     // the Mill Creek Pilsner label (ai-label-0001).
     id: "pass",
-    label: "PASS sample",
-    shortDescription: "Beer label that matches the application and passes the warning checks.",
+    label: "MATCHING sample",
+    shortDescription: "Beer label that matches the application and the warning wording.",
     imageUrl: "/samples/pass.jpg",
-    expectedVerdict: "pass",
+    expectedVerdict: "review",
     expectedNote:
-      "The label matches the declared fields. The Government Warning passes this tool's checks for 27 CFR §16.21 and §16.22.",
+      "The label matches the declared fields and the warning wording. The result is Review because a person has to measure the type size and text weight (27 CFR §16.22).",
     declared: {
       brand_name: "Mill Creek",
       class_type: "Pilsner",
@@ -83,7 +83,7 @@ export const SAMPLES: readonly Sample[] = [
     },
   },
   {
-    // Reuses the PASS sample image (Mill Creek Pilsner). The
+    // Reuses the matching sample image (Mill Creek Pilsner). The
     // deferral is engineered by a class_type mismatch: label prints
     // "Pilsner", application declares "Lager". The comparator treats
     // them as distinct class designations and routes the pair to REVIEW. This

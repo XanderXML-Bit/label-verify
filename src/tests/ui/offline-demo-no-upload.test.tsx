@@ -151,7 +151,7 @@ describe("offline demo: a visitor's own files never leave the browser", () => {
   it("still runs a sample without sending image bytes", async () => {
     const user = userEvent.setup();
     await renderHome();
-    await user.click(await screen.findByRole("button", { name: /PASS sample/ }));
+    await user.click(await screen.findByRole("button", { name: /MATCHING sample/ }));
     await waitFor(() =>
       expect(sent).toContainEqual({ url: "/api/verify?sample=pass", hasFile: false, hasBody: false }),
     );

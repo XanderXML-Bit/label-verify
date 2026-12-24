@@ -82,8 +82,8 @@ If any step fails, the deployment is **not** ready to ship. See
    ABV that match the ground-truth JSON for that image.
 3. Click **Verify**.
 4. **Expected:** Within ~5 seconds on a warm function, or up to ~8 seconds on the first verify after a Vercel cold-start (verified via Playwright stopwatch on prod, wave-35c):
-   - A result screen appears with one of three verdicts: PASS, FAIL,
-     or REVIEW.
+   - A result screen appears with FAIL or REVIEW. A matching label gives
+     REVIEW and asks you to measure type size and text weight.
    - Per-field rows show the declared vs. extracted values with green
      check or red X icons.
    - An "Image quality" panel rates the upload separately from the

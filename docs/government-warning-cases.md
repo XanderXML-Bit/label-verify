@@ -27,6 +27,10 @@
 | C2 | All lowercase prefix | `government warning:` | Same. |
 | C3 | Mixed-case prefix | `GOVERNMENT Warning:` | Same. |
 
+## What a photo cannot show
+
+A photo has no physical scale, and a heavier prefix does not prove the rest of the warning is regular weight. The bold and size subscores therefore never return PASS. A label with nothing else open gets REVIEW and `handCheck`, and a person confirms both measurements. The cases below still apply to what the tool can flag.
+
 ## Subscore: bold (prefix relative bold)
 
 | # | Failure mode | Example (rendering) | Why it's a fail |

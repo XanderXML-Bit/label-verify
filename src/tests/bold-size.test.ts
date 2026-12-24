@@ -462,8 +462,10 @@ describe("validateGovernmentWarning with OCR context", () => {
       declaredNetContents: LARGE,
       imageDimsPx: { width: 1600, height: 1200 },
     });
-    // Without OCR, validator trusts the model's big bbox → size=pass.
-    expect(withoutOcr.subscores.size.status).toBe("pass");
+    // Without OCR, the model's big bbox is the only estimate and it reads as
+    // large enough. The subscore still waits for a hand measurement.
+    expect(withoutOcr.photoStatus).toBe("pass");
+    expect(withoutOcr.subscores.size.status).toBe("review");
 
     const withOcr = await validateGovernmentWarning({
       extracted: fullyCompliant,
@@ -473,7 +475,8 @@ describe("validateGovernmentWarning with OCR context", () => {
     });
     // With OCR, the validator sees a 5px-tall prefix and downgrades the
     // size subscore (a regulator-defensible measurement).
-    expect(withOcr.subscores.size.status).not.toBe("pass");
+    expect(withOcr.photoStatus).toBe("review");
+    expect(withOcr.subscores.size).toEqual({ status: "review", confidence: 0.5 });
   });
 
   it("B1 false-pass regression: prefix at same weight as body returns bold=fail", async () => {
@@ -573,6 +576,8 @@ describe("validateGovernmentWarning with OCR context", () => {
       imageDimsPx: { width: 1600, height: 1200 },
       ocrContext: { words: normalPrefix, imageBuffer: image },
     });
-    expect(r.subscores.size.status).toBe("pass");
+    // 0.6 confidence marks the OCR estimate (the model bbox path gives 0.4).
+    expect(r.photoStatus).toBe("pass");
+    expect(r.subscores.size).toEqual({ status: "review", confidence: 0.6 });
   });
 });

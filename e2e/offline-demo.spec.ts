@@ -26,7 +26,7 @@ test.describe("Offline demo", () => {
       /no AI model calls and uses no API keys/i,
     );
     // Simple mode is the default; the samples must still be reachable.
-    await page.getByRole("button", { name: /PASS sample/ }).click();
+    await page.getByRole("button", { name: /MATCHING sample/ }).click();
     await expect(
       page.getByRole("region", { name: /Verification result/i }),
     ).toBeVisible({ timeout: 30_000 });
@@ -37,7 +37,8 @@ test.describe("Offline demo", () => {
       .locator('[aria-label^="Verdict "]')
       .first()
       .getAttribute("aria-label");
-    expect(chip).toBe("Verdict PASS");
+    expect(chip).toBe("Verdict REVIEW");
+    await expect(page.getByTestId("hand-check")).toBeVisible();
     expect(providerRequests).toEqual([]);
   });
 
@@ -48,7 +49,7 @@ test.describe("Offline demo", () => {
     test(`offers no file picker the demo would refuse at ${viewport.width}px`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.goto("/");
-      await expect(page.getByRole("button", { name: /PASS sample/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /MATCHING sample/ })).toBeVisible();
       await expect(page.getByRole("button", { name: /Choose (files|folder)/ })).toHaveCount(0);
       await expect(page.getByText(/Drop a label image/)).toBeHidden();
       await expect(
