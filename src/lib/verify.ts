@@ -660,6 +660,7 @@ export async function verifyLabel(
   // The full validator result, with the photo reading the response omits.
   let secondGov: GovernmentWarningReading | null = null;
   let secondOpinionFailed = false;
+  let secondOpinionUnsure = false;
   const govReviewBorderline =
     gov.photoStatus === "review" ||
     (gov.photoStatus === "pass" &&
@@ -727,6 +728,9 @@ export async function verifyLabel(
         latencyMs: round(performance.now() - soStart),
       };
       secondGov = soGov;
+      // Matching words from a read the model itself doubts do not corroborate.
+      secondOpinionUnsure =
+        soResult.fields.government_warning.confidence < REVIEW_CONFIDENCE_THRESHOLD;
     } catch {
       secondOpinionFailed = true;
       // Best-effort: a failed second-opinion call does NOT degrade
@@ -757,7 +761,7 @@ export async function verifyLabel(
   // Offer the hand check only when the warning is the sole reason for
   // review, the photo and the warning were read clearly, its wording,
   // capitals and apparent weight read correctly, and a second opinion, if
-  // one was asked for, answered and did not say otherwise.
+  // one was asked for, read the warning clearly and did not say otherwise.
   const offerHandCheck =
     verdict === "review" &&
     reviewReasons.length === 1 &&
@@ -768,6 +772,7 @@ export async function verifyLabel(
     gov.subscores.caps.status === "pass" &&
     gov.photoBold === "pass" &&
     !secondOpinionFailed &&
+    !secondOpinionUnsure &&
     (!secondOpinion ||
       (secondOpinion.agreesWithPrimary && secondGov?.photoBold === "pass"));
   const totalMs = performance.now() - startTotal;

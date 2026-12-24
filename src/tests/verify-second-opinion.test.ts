@@ -232,6 +232,31 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
     expect(result.secondOpinion?.agreesWithPrimary).toBe(false);
   });
 
+  it.each([0.01, 0.25, 0.5])(
+    "withholds the hand check when the second opinion's warning read has confidence %s",
+    async (confidence) => {
+      const unsure = compliantFields();
+      unsure.government_warning.confidence = confidence;
+      mockSecondOpinionExtract.mockResolvedValueOnce({
+        fields: unsure,
+        rawOutput: unsure,
+        latencyMs: 1,
+        modelId: "openai:gpt-5.4-nano",
+        modelVersion: "gpt-5.4-nano",
+        promptHash: "unsure",
+        cost: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      });
+
+      const result = await verifyLabel(await tinyJpeg(), declared, {
+        extractor: buildExtractor(compliantFields()),
+      });
+
+      expect(mockSecondOpinionExtract).toHaveBeenCalledTimes(1);
+      expect(result.verdict).toBe("review");
+      expect(result.handCheck).toBeUndefined();
+    },
+  );
+
   it("fires on a REVIEW Gov-Warning and surfaces an agreeing second opinion", async () => {
     // Force the primary GW into REVIEW: canonical text + caps PASS,
     // but `prefix_appears_bold: null` AND no OCR words (default mock)
