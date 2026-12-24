@@ -35,6 +35,13 @@ import {
  * legacy code path) can omit this field; the validator falls back to the
  * model's self-reported flags.
  */
+/** The response fields plus the photo reading, which responses omit. */
+export interface GovernmentWarningReading extends GovernmentWarningCheck {
+  /** The reading before type size and weight were capped at review. */
+  photoStatus: SubscoreStatus;
+  photoBold: SubscoreStatus;
+}
+
 export interface ValidatorOcrContext {
   words: OcrWord[];
   imageBuffer: Buffer;
@@ -66,7 +73,7 @@ export async function validateGovernmentWarning(input: {
   ocrContext?: ValidatorOcrContext;
   /** True when `declaredNetContents` is a stand-in because nobody gave a size. */
   containerSizeUnknown?: boolean;
-}): Promise<GovernmentWarningCheck> {
+}): Promise<GovernmentWarningReading> {
   const { extracted, declaredNetContents, imageDimsPx, ocrContext, containerSizeUnknown } = input;
 
   // If OCR is supplied, try to locate the prefix and (if possible) body

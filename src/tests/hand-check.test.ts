@@ -72,10 +72,19 @@ describe("hand check for type size and weight", () => {
     ["wrong alcohol content", (f) => (f.abv_percent.value = 9), "fail"],
     ["different class", (f) => (f.class_type.value = "Lager"), "review"],
     ["low-confidence read", (f) => (f.abv_percent.confidence = 0.4), "review"],
+    ["a barely readable warning", (f) => (f.government_warning.confidence = 0.05), "review"],
+    ["a poorly read warning", (f) => (f.government_warning.confidence = 0.25), "review"],
+    ["a warning below the review threshold", (f) => (f.government_warning.confidence = 0.5), "review"],
   ])("is not offered for %s", async (_name, change, verdict) => {
     const result = await check(change);
     expect(result.verdict).toBe(verdict);
     expect(result.handCheck).toBeUndefined();
+  });
+
+  it("keeps the photo reading out of the response", async () => {
+    const result = await check();
+    expect(Object.keys(result.governmentWarning)).not.toContain("photoStatus");
+    expect(Object.keys(result.governmentWarning)).not.toContain("photoBold");
   });
 
   it("names all three minimums when the container size is unknown", async () => {

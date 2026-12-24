@@ -124,7 +124,7 @@ describe("verifyLabel (happy path)", () => {
     expect(result.verdict).toBe("review");
     expect(result.handCheck).toEqual({ minTypeMm: 2 });
     expect(result.governmentWarning.status).toBe("review");
-    expect(result.governmentWarning.photoStatus).toBe("pass");
+    expect(result.governmentWarning).not.toHaveProperty("photoStatus");
     expect(result.fields.brand_name.status).toBe("pass");
     expect(result.fields.abv_percent.status).toBe("pass");
     expect(result.timings.total).toBeGreaterThanOrEqual(0);

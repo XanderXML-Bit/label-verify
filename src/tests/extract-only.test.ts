@@ -99,7 +99,7 @@ describe("extractOnly", () => {
     expect(res.extracted.brand_name?.value).toBe("Stone's Throw Brewing");
     expect(res.extracted.abv_percent?.value).toBe(6.4);
     expect(res.governmentWarning.status).toBe("review");
-    expect(res.governmentWarning.photoStatus).toBe("pass");
+    expect(res.governmentWarning).not.toHaveProperty("photoStatus");
     expect(res.modelId).toBe("mock:test");
     expect(res.timings.total).toBeGreaterThanOrEqual(0);
   });

@@ -106,7 +106,7 @@ Every benchmark run reports:
 - **Per-field false-negative rate for Government Warning**, separately from overall accuracy. FN = "passed a non-compliant label" — the regulator-relevant direction.
 - **Per-stratum breakdown** (SVG synthetic vs photo-realistic AI), reported separately rather than pooled.
 
-The corpus scorer (`benchmarks/scorer.ts`) scores the warning on `photoStatus`, the reading before that cap. The cross-pair bench uses the app's verdict, so it can no longer record a PASS. The bench scorer treats a `REVIEW` outcome the same as a `FAIL` when computing accuracy — only an unambiguous PASS counts as correct. This is a deliberately strict measurement convention. In the production orchestrator, REVIEW is a routed-to-human verdict with a regulation-citing reason, so the headline metric understates the operator-level outcome (see [`FAILURE-MODES.md`](FAILURE-MODES.md) §F1).
+The corpus scorer (`benchmarks/scorer.ts`) scores the warning on the validator's `photoStatus`, the reading before that cap. The cross-pair bench uses the app's verdict, so it can no longer record a PASS. The bench scorer treats a `REVIEW` outcome the same as a `FAIL` when computing accuracy — only an unambiguous PASS counts as correct. This is a deliberately strict measurement convention. In the production orchestrator, REVIEW is a routed-to-human verdict with a regulation-citing reason, so the headline metric understates the operator-level outcome (see [`FAILURE-MODES.md`](FAILURE-MODES.md) §F1).
 
 ## 7. Ground-truth validation
 

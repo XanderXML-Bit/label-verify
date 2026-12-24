@@ -189,6 +189,20 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
     expect(result.verdict).toBe("fail");
   });
 
+  it.each([
+    ["throws", new Error("provider down")],
+    ["times out", new DOMException("This operation was aborted", "AbortError")],
+  ])("withholds the hand check when the second-opinion call %s", async (_name, error) => {
+    mockSecondOpinionExtract.mockRejectedValueOnce(error);
+    const result = await verifyLabel(await tinyJpeg(), declared, {
+      extractor: buildExtractor(compliantFields()),
+    });
+    expect(mockSecondOpinionExtract).toHaveBeenCalledTimes(1);
+    expect(result.verdict).toBe("review");
+    expect(result.secondOpinion).toBeUndefined();
+    expect(result.handCheck).toBeUndefined();
+  });
+
   it("withholds the hand check when the second opinion disagrees about bold", async () => {
     // Same fully-compliant primary as above, but the second opinion
     // disagrees about bold: no hand check, and a disagreement reason.
@@ -210,7 +224,6 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
       extractor: buildExtractor(compliant),
     });
 
-    expect(result.governmentWarning.photoStatus).toBe("pass");
     expect(result.handCheck).toBeUndefined();
     expect(mockSecondOpinionExtract).toHaveBeenCalledTimes(1);
     // Verdict stays in review because second opinion disagrees on bold.
@@ -283,7 +296,8 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
     expect(mockSecondOpinionExtract).toHaveBeenCalledTimes(1);
     expect(result.secondOpinion).toBeDefined();
     expect(result.secondOpinion!.agreesWithPrimary).toBe(false);
-    expect(result.secondOpinion!.governmentWarning.photoStatus).toBe("pass");
+    expect(result.secondOpinion!.governmentWarning).not.toHaveProperty("photoStatus");
+    expect(result.secondOpinion!.governmentWarning).not.toHaveProperty("photoBold");
     expect(result.handCheck).toBeUndefined();
   });
 

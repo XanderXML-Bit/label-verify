@@ -135,12 +135,6 @@ export interface GovernmentWarningCheck {
   subscores: GovernmentWarningSubscores;
   /** Specific reason on FAIL or REVIEW. */
   reason?: string;
-  /**
-   * The photo reading before type size and weight were capped at review.
-   * The second opinion is triggered and compared on these.
-   */
-  photoStatus?: SubscoreStatus;
-  photoBold?: SubscoreStatus;
 }
 
 // ─── Normalization helpers ──────────────────────────────────────────────────

@@ -126,13 +126,6 @@ components:
                 status: { type: string, enum: [pass, fail, review] }
                 confidence: { type: number, minimum: 0, maximum: 1 }
         reason: { type: string }
-        photoStatus:
-          type: string
-          enum: [pass, fail, review]
-          description: The photo reading before type size and weight were capped at review.
-        photoBold:
-          type: string
-          enum: [pass, fail, review]
     VerifyResponse:
       type: object
       required:
@@ -164,8 +157,9 @@ components:
           type: object
           description: |
             Present only when type size and text weight are the only things
-            left before the label could pass. A person can measure both.
-            `verdict` stays `review`.
+            left before the label could pass, the photo read as `good`, and
+            any second opinion that was asked for answered and agreed. A
+            person can measure both. `verdict` stays `review`.
           required: [minTypeMm]
           properties:
             minTypeMm: { type: number, enum: [1, 2, 3] }

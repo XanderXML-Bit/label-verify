@@ -41,7 +41,11 @@ import {
 } from "./matching";
 import { toMl } from "./matching/net-contents";
 import { minTypeHeightMm } from "./validation/government-warning";
-import { validateGovernmentWarning } from "./validation/government-warning-validator";
+import {
+  validateGovernmentWarning,
+  type GovernmentWarningReading,
+} from "./validation/government-warning-validator";
+import type { GovernmentWarningCheck } from "./validation/government-warning";
 import type {
   DeclaredFields,
   ImageQuality,
@@ -653,6 +657,9 @@ export async function verifyLabel(
   // primary response. Skipped when the primary already used the fallback
   // (no provider diversity gained from re-running the same backup).
   let secondOpinion: SecondOpinion | null = null;
+  // The full validator result, with the photo reading the response omits.
+  let secondGov: GovernmentWarningReading | null = null;
+  let secondOpinionFailed = false;
   const govReviewBorderline =
     gov.photoStatus === "review" ||
     (gov.photoStatus === "pass" &&
@@ -714,12 +721,14 @@ export async function verifyLabel(
       });
       secondOpinion = {
         modelId: soResult.modelId,
-        governmentWarning: soGov,
+        governmentWarning: publicWarning(soGov),
         agreesWithPrimary: soGov.photoStatus === gov.photoStatus,
         reason: soReason,
         latencyMs: round(performance.now() - soStart),
       };
+      secondGov = soGov;
     } catch {
+      secondOpinionFailed = true;
       // Best-effort: a failed second-opinion call does NOT degrade
       // the primary verdict. Silent (no console noise on user-driven
       // aborts). The primary REVIEW + reviewReasons already signal
@@ -735,7 +744,7 @@ export async function verifyLabel(
   // Post-second-opinion: when the primary's bold pass rested only on the
   // model's own report, say so if the second model does not agree.
   if (boldFallbackOnlyPass && secondOpinion) {
-    const soBold = secondOpinion.governmentWarning.photoBold;
+    const soBold = secondGov?.photoBold;
     if (soBold === "pass") {
       // Two models agree the prefix is bold: nothing to add.
     } else {
@@ -746,17 +755,21 @@ export async function verifyLabel(
     }
   }
   // Offer the hand check only when the warning is the sole reason for
-  // review, its wording, capitals and apparent weight read correctly, and
-  // no second opinion says otherwise.
+  // review, the photo and the warning were read clearly, its wording,
+  // capitals and apparent weight read correctly, and a second opinion, if
+  // one was asked for, answered and did not say otherwise.
   const offerHandCheck =
     verdict === "review" &&
     reviewReasons.length === 1 &&
     gov.status === "review" &&
+    imageQuality === "good" &&
+    f.government_warning.confidence >= REVIEW_CONFIDENCE_THRESHOLD &&
     gov.subscores.text.status === "pass" &&
     gov.subscores.caps.status === "pass" &&
     gov.photoBold === "pass" &&
+    !secondOpinionFailed &&
     (!secondOpinion ||
-      (secondOpinion.agreesWithPrimary && secondOpinion.governmentWarning.photoBold === "pass"));
+      (secondOpinion.agreesWithPrimary && secondGov?.photoBold === "pass"));
   const totalMs = performance.now() - startTotal;
 
   const response: VerifyResponse = {
@@ -770,7 +783,7 @@ export async function verifyLabel(
       producer,
       country_of_origin: countryResolved,
     },
-    governmentWarning: gov,
+    governmentWarning: publicWarning(gov),
     ...(offerHandCheck
       ? { handCheck: { minTypeMm: minTypeHeightMm(toMl(declared.net_contents)) } }
       : {}),
@@ -1077,7 +1090,7 @@ export async function extractOnly(
   return {
     extracted: f,
     imageQuality,
-    governmentWarning: gov,
+    governmentWarning: publicWarning(gov),
     timings: {
       preprocess: round(preElapsed),
       ocr: ocrElapsed === null ? null : round(ocrElapsed),
@@ -1107,6 +1120,17 @@ export function aggregateVerdict(statuses: ("pass" | "fail" | "review")[]): Verd
   if (statuses.includes("fail")) return "fail";
   if (statuses.includes("review")) return "review";
   return "pass";
+}
+
+// The photo reading drives the second opinion and the hand check. It can read
+// "pass" for something a photo cannot show, so no response carries it.
+function publicWarning({
+  status,
+  confidence,
+  subscores,
+  reason,
+}: GovernmentWarningReading): GovernmentWarningCheck {
+  return { status, confidence, subscores, reason };
 }
 
 function round(n: number): number {
