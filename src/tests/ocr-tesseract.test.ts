@@ -37,6 +37,9 @@ function singleLineBlocks(words: MockTesseractWord[]) {
   return [{ paragraphs: [{ lines: [{ words }] }] }];
 }
 
+// No network in these tests: the worker is mocked, so is its language file.
+vi.mock("@/lib/ocr/language", () => ({ languageDir: async () => "unused" }));
+
 // Fresh module isolation per test so the worker singleton doesn't
 // leak between cases (the adapter caches the createWorker promise).
 async function loadAdapterWithMock(
@@ -364,21 +367,17 @@ describe("warmupTesseract — eager worker init", () => {
 });
 
 describe("tesseractEngine — a worker that fails to start", () => {
-  it("rejects when Tesseract.js reports an error without settling, then starts afresh", async () => {
+  it("rejects when Tesseract.js reports an error without settling, and starts no second thread", async () => {
     vi.resetModules();
-    const createWorker = vi
-      .fn()
-      // Tesseract.js 7 calls errorHandler and leaves its promise pending.
-      .mockImplementationOnce((_l, _o, options: { errorHandler: (e: string) => void }) => {
-        setTimeout(() => options.errorHandler("initialization failed"), 0);
-        return new Promise(() => undefined);
-      })
-      .mockResolvedValue({});
+    // Tesseract.js 7 calls errorHandler and leaves its promise pending.
+    const createWorker = vi.fn((_l, _o, options: { errorHandler: (e: string) => void }) => {
+      setTimeout(() => options.errorHandler("initialization failed"), 0);
+      return new Promise(() => undefined);
+    });
     vi.doMock("tesseract.js", () => ({ createWorker }));
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { warmupTesseract } = await import("@/lib/ocr/tesseract");
     await expect(warmupTesseract()).rejects.toBe("initialization failed");
-    await warmupTesseract();
-    expect(createWorker).toHaveBeenCalledTimes(2);
+    await expect(warmupTesseract()).rejects.toBe("initialization failed");
+    expect(createWorker).toHaveBeenCalledTimes(1);
   });
 });

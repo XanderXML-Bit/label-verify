@@ -1,9 +1,6 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { createWorker, type Worker } from "tesseract.js";
 import type { OcrEngine, OcrResult, OcrWord } from "./index";
+import { languageDir } from "./language";
 
 /**
  * Lazy-loaded Tesseract worker. The first call pays the WASM warmup tax
@@ -12,43 +9,9 @@ import type { OcrEngine, OcrResult, OcrWord } from "./index";
  */
 let workerPromise: Promise<Worker> | null = null;
 
-// The file Tesseract.js would download by itself, pinned to one version.
-const LANGUAGE_URL =
-  "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int/eng.traineddata.gz";
-const LANGUAGE_SHA256 =
-  "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91";
-
-function isLanguageFile(data: Buffer): boolean {
-  return createHash("sha256").update(data).digest("hex") === LANGUAGE_SHA256;
-}
-
-// Download here, not inside the worker: a failure is then an ordinary
-// rejection, and no worker thread is started that we could not stop.
-async function languageDir(): Promise<string> {
-  const dir = path.join(tmpdir(), "label-verify-ocr");
-  const file = path.join(dir, "eng.traineddata");
-  // A wrong or cut-off file makes Tesseract.js 7 crash, so check the saved
-  // copy as well as the download.
-  const saved = await readFile(file).catch(() => null);
-  if (!saved || !isLanguageFile(saved)) {
-    const res = await fetch(LANGUAGE_URL, { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`OCR language download failed: HTTP ${res.status}`);
-    const data = Buffer.from(await res.arrayBuffer());
-    if (!isLanguageFile(data)) {
-      throw new Error("OCR language download failed: unexpected content");
-    }
-    await mkdir(dir, { recursive: true });
-    // Rename so a half-written file is never read. Tesseract accepts gzip.
-    await writeFile(`${file}.${process.pid}`, data);
-    await rename(`${file}.${process.pid}`, file);
-  }
-  return dir;
-}
-
-async function startWorker(): Promise<Worker> {
-  const cachePath = await languageDir();
-  // Without errorHandler, Tesseract.js throws where nothing can catch it and
-  // the process exits. With one, a failed start never settles, so reject here.
+function startWorker(cachePath: string): Promise<Worker> {
+  // Without errorHandler, Tesseract.js throws where nothing can catch it. With
+  // one, a failed start may never settle, so reject here.
   return new Promise<Worker>((resolve, reject) => {
     createWorker("eng", undefined, {
       cachePath,
@@ -60,11 +23,16 @@ async function startWorker(): Promise<Worker> {
 }
 
 function getWorker(): Promise<Worker> {
-  workerPromise ??= startWorker().catch((err: unknown) => {
-    workerPromise = null; // the next check tries again
-    console.warn(`[ocr] worker start failed: ${String(err)}`);
-    throw err;
-  });
+  // Only a failed download is forgotten, so the next check tries again. A
+  // worker that fails to start stays failed: Tesseract.js gives no handle to
+  // stop its thread, and every retry would leave another one running.
+  workerPromise ??= languageDir()
+    .catch((err: unknown) => {
+      workerPromise = null;
+      console.warn(`[ocr] ${String(err)}`);
+      throw err;
+    })
+    .then(startWorker);
   return workerPromise;
 }
 
