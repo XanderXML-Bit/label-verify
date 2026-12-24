@@ -33,6 +33,7 @@ function loadOpenAiModule(): Promise<OpenAiModule> {
 import {
   compareBrand,
   compareAbv,
+  checkSpiritsStatement,
   compareNetContents,
   compareProducer,
   compareCountry,
@@ -314,11 +315,15 @@ export async function verifyLabel(
   const f = extracted.fields;
   const brand = compareBrand(declared.brand_name, f.brand_name.value);
   const cls = compareClass(declared.class_type, f.class_type.value, f.class_type.confidence);
-  const abv = compareAbv(
-    declared.abv_percent,
+  const abv = checkSpiritsStatement(
+    compareAbv(
+      declared.abv_percent,
+      declared.class_category,
+      f.abv_percent.value,
+      f.abv_percent.confidence,
+    ),
     declared.class_category,
-    f.abv_percent.value,
-    f.abv_percent.confidence,
+    f.alcohol_statement ?? null,
   );
   const nc = compareNetContents(
     declared.net_contents,

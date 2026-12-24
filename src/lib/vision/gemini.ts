@@ -67,6 +67,7 @@ const RESPONSE_SCHEMA: Schema = {
         },
         prefix_appears_bold: nullableBoolean,
         prefix_appears_caps: nullableBoolean,
+        body_appears_bold: nullableBoolean,
       },
       required: [
         "raw_text",
@@ -74,6 +75,7 @@ const RESPONSE_SCHEMA: Schema = {
         "prefix_bbox",
         "prefix_appears_bold",
         "prefix_appears_caps",
+        "body_appears_bold",
       ],
     }),
     producer: fieldWithConfidence({
@@ -89,6 +91,7 @@ const RESPONSE_SCHEMA: Schema = {
       required: ["name", "street", "city", "state", "postal_code", "country"],
     }),
     country_of_origin: fieldWithConfidence({ type: SchemaType.STRING }),
+    alcohol_statement: nullableString,
   },
   required: [
     "brand_name",
@@ -98,6 +101,7 @@ const RESPONSE_SCHEMA: Schema = {
     "government_warning",
     "producer",
     "country_of_origin",
+    "alcohol_statement",
   ],
 };
 

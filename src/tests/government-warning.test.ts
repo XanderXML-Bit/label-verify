@@ -378,7 +378,7 @@ describe("validateGovernmentWarning", () => {
     expect(result.status).toBe("review");
   });
 
-  // ─── sizeFromMm contract (wave-28b degraded-PASS band 0.65–0.80) ───
+  // ─── sizeFromMm contract ───
 
   it("sizeFromMm: prefixMm >= 0.8 * minMm → PASS at full confidence", () => {
     const r = sizeFromMm(/* prefixMm */ 1.6, /* minMm */ 2.0, /* confidence */ 0.6);
@@ -386,44 +386,10 @@ describe("validateGovernmentWarning", () => {
     expect(r.confidence).toBe(0.6);
   });
 
-  it("sizeFromMm: 0.65 ≤ ratio < 0.8 → degraded-PASS at confidence ≤ 0.4 (wave 28b)", () => {
-    // Wave-28b re-applies the wave-26 size-threshold relaxation under
-    // stratified guardrails. The degraded-PASS band recovers real-photo
-    // compliant labels at ratio 0.65–0.80 (the empirical bench measured
-    // 11+ C0 labels in this band per wave-26 N=3) while capping
-    // confidence at 0.4 so the orchestrator's REVIEW threshold can
-    // still demote the verdict if other fields are also borderline.
-    const r = sizeFromMm(/* prefixMm */ 1.4, /* minMm */ 2.0, /* confidence */ 0.6);
-    expect(r.status).toBe("pass");
-    expect(r.confidence).toBeLessThanOrEqual(0.4);
-  });
-
-  it("sizeFromMm: prefixMm < 0.65 * minMm → REVIEW (synthetic-S-case detector still triggers)", () => {
-    // The 0.65 floor preserves a 0.05 safety margin against the
-    // empirical worst-case synthetic S-case ratio of 0.60
-    // (syn-spirits-0013). Tesseract has ~5% run-to-run jitter so this
-    // margin matters. Anything below 0.65 stays REVIEW so synthetic
-    // S1/S2 cases at ratio 0.45–0.60 are still caught.
-    const r = sizeFromMm(/* prefixMm */ 1.2, /* minMm */ 2.0, /* confidence */ 0.6);
+  it.each([1.4, 1.2, 0.9])("sizeFromMm: %s mm against a 2 mm minimum → REVIEW", (mm) => {
+    const r = sizeFromMm(mm, /* minMm */ 2.0, /* confidence */ 0.6);
     expect(r.status).toBe("review");
     expect(r.confidence).toBeLessThanOrEqual(0.5);
-  });
-
-  it("sizeFromMm: S1 synthetic case (prefixMm = 0.45 * minMm) → still REVIEW", () => {
-    // Pin the explicit S1 case from generate-corpus-v2.ts. Wave-28b
-    // raises the degraded-PASS floor to 0.65, but S1 at ratio 0.45 is
-    // well below — must still REVIEW.
-    const r = sizeFromMm(/* prefixMm */ 0.9, /* minMm */ 2.0, /* confidence */ 0.6);
-    expect(r.status).toBe("review");
-  });
-
-  it("sizeFromMm: empirical worst-case synthetic ratio 0.60 → still REVIEW (safety margin)", () => {
-    // The 0.65 threshold preserves a 0.05 safety margin against the
-    // empirical worst-case synthetic ratio of 0.60 (syn-spirits-0013
-    // S1 case measured via the validator's actual MAX-bbox-height
-    // measurement from `measureSizeMm`).
-    const r = sizeFromMm(/* prefixMm */ 1.2, /* minMm */ 2.0, /* confidence */ 0.6);
-    expect(r.status).toBe("review");
   });
 
   it("FAIL when raw_text is null entirely (X1 — missing)", async () => {

@@ -223,7 +223,10 @@ const isScalarKey = (k: ScalarKey | SubShapeKey): k is ScalarKey =>
 
 function coerceToExtractedFieldsShape(raw: unknown): unknown {
   if (!isObj(raw)) return raw;
-  return Object.fromEntries(FIELD_KEYS.map((key) => [key, coerceField(key, raw[key])]));
+  return {
+    ...Object.fromEntries(FIELD_KEYS.map((key) => [key, coerceField(key, raw[key])])),
+    alcohol_statement: stringOrNull(raw.alcohol_statement),
+  };
 }
 
 function coerceField(
@@ -274,6 +277,7 @@ function ensureSubShape(key: SubShapeKey, r: Obj): unknown {
       prefix_bbox: bboxOf(r.prefix_bbox),
       prefix_appears_bold: booleanOrNull(r.prefix_appears_bold),
       prefix_appears_caps: booleanOrNull(r.prefix_appears_caps),
+      body_appears_bold: booleanOrNull(r.body_appears_bold),
     };
   }
   if (key === "producer") {

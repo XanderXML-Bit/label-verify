@@ -28,6 +28,7 @@ const PASS_IMAGE_FIELDS: ExtractedFields = {
   brand_name: { value: "Mill Creek", confidence: CONF },
   class_type: { value: "Pilsner", confidence: CONF },
   abv_percent: { value: 5.2, confidence: CONF },
+  alcohol_statement: "5.2% ALC/VOL",
   net_contents: { value: { value: 12, unit: "fl_oz" }, confidence: CONF },
   government_warning: {
     value: {
@@ -57,6 +58,7 @@ const FAIL_IMAGE_FIELDS: ExtractedFields = {
   brand_name: { value: "Mercer's Reserve", confidence: CONF },
   class_type: { value: "Vodka", confidence: CONF },
   abv_percent: { value: 40, confidence: CONF },
+  alcohol_statement: "40.0% ALC/VOL",
   net_contents: { value: { value: 750, unit: "ml" }, confidence: CONF },
   government_warning: {
     value: {

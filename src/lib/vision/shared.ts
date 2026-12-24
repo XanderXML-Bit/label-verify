@@ -154,6 +154,7 @@ export const OPENAI_RESPONSE_SCHEMA: JsonSchemaObject = {
         },
         prefix_appears_bold: nullable("boolean"),
         prefix_appears_caps: nullable("boolean"),
+        body_appears_bold: nullable("boolean"),
       },
       required: [
         "raw_text",
@@ -161,6 +162,7 @@ export const OPENAI_RESPONSE_SCHEMA: JsonSchemaObject = {
         "prefix_bbox",
         "prefix_appears_bold",
         "prefix_appears_caps",
+        "body_appears_bold",
       ],
       additionalProperties: false,
     }),
@@ -178,6 +180,7 @@ export const OPENAI_RESPONSE_SCHEMA: JsonSchemaObject = {
       additionalProperties: false,
     }),
     country_of_origin: fieldWithConfidence({ type: "string" }),
+    alcohol_statement: nullable("string"),
   },
   required: [
     "brand_name",
@@ -187,6 +190,7 @@ export const OPENAI_RESPONSE_SCHEMA: JsonSchemaObject = {
     "government_warning",
     "producer",
     "country_of_origin",
+    "alcohol_statement",
   ],
   additionalProperties: false,
 };

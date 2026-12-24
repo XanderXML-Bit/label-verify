@@ -48,6 +48,8 @@ const ExtractedGovernmentWarningSchema = z.object({
     .nullable(),
   prefix_appears_bold: z.boolean().nullable(),
   prefix_appears_caps: z.boolean().nullable(),
+  /** True when the text after the prefix is bold, which is not allowed. */
+  body_appears_bold: z.boolean().nullable().optional(),
 });
 export type ExtractedGovernmentWarning = z.infer<typeof ExtractedGovernmentWarningSchema>;
 
@@ -59,6 +61,8 @@ export const ExtractedFieldsSchema = z.object({
   government_warning: FieldWithConfidenceSchema(ExtractedGovernmentWarningSchema),
   producer: FieldWithConfidenceSchema(ProducerAddressSchema),
   country_of_origin: FieldWithConfidenceSchema(z.string()),
+  /** The alcohol content statement as printed, for the wording check. */
+  alcohol_statement: z.string().nullable().optional(),
 });
 export type ExtractedFields = z.infer<typeof ExtractedFieldsSchema>;
 
