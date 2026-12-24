@@ -38,7 +38,12 @@ function singleLineBlocks(words: MockTesseractWord[]) {
 }
 
 // No network in these tests: the worker is mocked, so is its language file.
-vi.mock("@/lib/ocr/language", () => ({ languageDir: async () => "unused" }));
+// The adapter deletes this folder after the start, so give it one of its own.
+vi.mock("@/lib/ocr/language", async () => {
+  const { mkdtemp } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  return { languageDir: () => mkdtemp(`${tmpdir()}/ocr-mock-`) };
+});
 
 // Fresh module isolation per test so the worker singleton doesn't
 // leak between cases (the adapter caches the createWorker promise).

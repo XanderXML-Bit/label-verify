@@ -23,7 +23,10 @@ function startWorker(dir: string): Promise<Worker> {
       // Tesseract worker logs are noisy; suppress in prod by default.
       logger: () => undefined,
     }).then(resolve, reject);
-  }).finally(() => rm(dir, { recursive: true, force: true }));
+  }).finally(() =>
+    // A folder left behind must not turn a working worker into a failed one.
+    rm(dir, { recursive: true, force: true }).catch(() => undefined),
+  );
 }
 
 function getWorker(): Promise<Worker> {

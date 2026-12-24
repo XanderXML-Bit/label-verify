@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -29,10 +29,17 @@ async function savedLanguage(): Promise<Buffer> {
   if (!isLanguageFile(data)) {
     throw new Error("OCR language download failed: unexpected content");
   }
-  await mkdir(dir, { recursive: true });
-  // Rename so a half-written file is never read. Tesseract accepts gzip.
-  await writeFile(`${file}.${process.pid}`, data);
-  await rename(`${file}.${process.pid}`, file);
+  // Saving only spares a later start the download, so OCR goes on without it.
+  const part = `${file}.${process.pid}`;
+  try {
+    await mkdir(dir, { recursive: true });
+    // Rename so a half-written file is never read. Tesseract accepts gzip.
+    await writeFile(part, data);
+    await rename(part, file);
+  } catch (err) {
+    console.warn(`[ocr] language file not saved: ${String(err)}`);
+    await rm(part, { force: true }).catch(() => undefined);
+  }
   return data;
 }
 
@@ -42,6 +49,11 @@ async function savedLanguage(): Promise<Buffer> {
 export async function languageDir(): Promise<string> {
   const data = await savedLanguage();
   const own = await mkdtemp(path.join(tmpdir(), "label-verify-ocr-"));
-  await writeFile(path.join(own, "eng.traineddata"), data);
+  try {
+    await writeFile(path.join(own, "eng.traineddata"), data);
+  } catch (err) {
+    await rm(own, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
   return own;
 }
