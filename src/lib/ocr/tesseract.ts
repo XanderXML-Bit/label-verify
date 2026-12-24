@@ -9,12 +9,15 @@ import { languageDir } from "./language";
  */
 let workerPromise: Promise<Worker> | null = null;
 
-function startWorker(cachePath: string): Promise<Worker> {
+function startWorker(dir: string): Promise<Worker> {
   // Without errorHandler, Tesseract.js throws where nothing can catch it. With
   // one, a failed start may never settle, so reject here.
   return new Promise<Worker>((resolve, reject) => {
     createWorker("eng", undefined, {
-      cachePath,
+      // Read the checked file and nothing else: no download, no second copy.
+      langPath: dir,
+      cacheMethod: "none",
+      gzip: false, // names the file; gzipped content is still unpacked
       errorHandler: reject,
       // Tesseract worker logs are noisy; suppress in prod by default.
       logger: () => undefined,
