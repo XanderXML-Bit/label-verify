@@ -10,6 +10,27 @@ import { languageDir } from "./language";
  */
 let workerPromise: Promise<Worker> | null = null;
 
+// Rejects when a started worker's thread stops. Tesseract.js never settles the
+// job that was running, so without this a check would wait for it.
+const stopped = new WeakMap<Worker, Promise<never>>();
+
+function watchThread(worker: Worker): void {
+  // The thread is not in Tesseract.js's types.
+  const thread = (worker as Worker & { worker?: NodeJS.EventEmitter }).worker;
+  if (!thread) return;
+  const gone = new Promise<never>((_, reject) => {
+    // An unheard "error" event would end the server. "exit" follows it.
+    thread.on("error", (err) => console.warn(`[ocr] ${String(err)}`));
+    thread.once("exit", () => {
+      // The thread is gone, so starting another one leaves nothing behind.
+      workerPromise = null;
+      reject(new Error("OCR worker stopped"));
+    });
+  });
+  gone.catch(() => undefined);
+  stopped.set(worker, gone);
+}
+
 function startWorker(dir: string): Promise<Worker> {
   // Without errorHandler, Tesseract.js throws where nothing can catch it. With
   // one, a failed start may never settle, so reject here.
@@ -23,6 +44,9 @@ function startWorker(dir: string): Promise<Worker> {
       // Tesseract worker logs are noisy; suppress in prod by default.
       logger: () => undefined,
     }).then(resolve, reject);
+  }).then((worker) => {
+    watchThread(worker);
+    return worker;
   }).finally(() =>
     // A folder left behind must not turn a working worker into a failed one.
     rm(dir, { recursive: true, force: true }).catch(() => undefined),
@@ -30,7 +54,7 @@ function startWorker(dir: string): Promise<Worker> {
 }
 
 function getWorker(): Promise<Worker> {
-  // Only a failed download is forgotten, so the next check tries again. A
+  // A failed download is forgotten, so the next check tries again. A
   // worker that fails to start stays failed: Tesseract.js gives no handle to
   // stop its thread, and every retry would leave another one running.
   workerPromise ??= languageDir()
@@ -51,7 +75,9 @@ export const tesseractEngine: OcrEngine = {
       throw new DOMException("aborted", "AbortError");
     }
     const worker = await getWorker();
-    const { data } = await worker.recognize(image, {}, { blocks: true });
+    const job = worker.recognize(image, {}, { blocks: true });
+    const gone = stopped.get(worker);
+    const { data } = await (gone ? Promise.race([job, gone]) : job);
 
     const recognizedWords = (data.blocks ?? []).flatMap((block) =>
       block.paragraphs.flatMap((paragraph) =>

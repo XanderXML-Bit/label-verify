@@ -386,3 +386,30 @@ describe("tesseractEngine — a worker that fails to start", () => {
     expect(createWorker).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("tesseractEngine — a worker that stops after it started", () => {
+  it("fails the waiting read and starts a new worker for the next one", async () => {
+    vi.resetModules();
+    const { EventEmitter } = await import("node:events");
+    const first = new EventEmitter();
+    const done = { data: { text: "ok", blocks: [], confidence: 90 } };
+    const createWorker = vi
+      .fn()
+      .mockResolvedValueOnce({ worker: first, recognize: () => new Promise(() => undefined) })
+      .mockResolvedValueOnce({ worker: new EventEmitter(), recognize: async () => done });
+    vi.doMock("tesseract.js", () => ({ createWorker }));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { tesseractEngine, warmupTesseract } = await import("@/lib/ocr/tesseract");
+
+    await warmupTesseract();
+    const waiting = tesseractEngine.run(Buffer.from("image"));
+    const failed = expect(waiting).rejects.toThrow("OCR worker stopped");
+    await new Promise((resolve) => setImmediate(resolve));
+    first.emit("error", new Error("boom"));
+    first.emit("exit", 1);
+    await failed;
+
+    await expect(tesseractEngine.run(Buffer.from("image"))).resolves.toMatchObject({ text: "ok" });
+    expect(createWorker).toHaveBeenCalledTimes(2);
+  });
+});

@@ -16,6 +16,7 @@ The package version is `0.1.0` in the [initial commit](https://github.com/Xander
 
 - A warning that writes "surgeon general" without capitals now fails.
 - A distilled spirits label that says "ABV" now fails. An alcohol statement that was not read, or has another form, goes to review.
+- A text reader that stops after starting now fails that check and starts again for the next one.
 - A warning body that reads as bold, or type estimated under 0.8 times the minimum, goes to review instead of passing.
 - Run the public demo on three recorded samples. [#85](https://github.com/XanderXML-Bit/label-verify/pull/85)
 - Keep visitor files in the browser in the public demo and refuse uploads before parsing them. [#101](https://github.com/XanderXML-Bit/label-verify/pull/101)
