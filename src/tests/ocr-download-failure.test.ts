@@ -1,6 +1,6 @@
 // A failed OCR language download must not stop the server, pass a label
 // unchecked, or stick: the next check downloads again.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -27,6 +27,7 @@ afterEach(() => {
 it.each([
   ["the network fails", async () => Promise.reject(new TypeError("fetch failed"))],
   ["the server answers 503", async () => new Response("no", { status: 503 })],
+  ["the server sends another page", async () => new Response("<html></html>")],
 ])("gives REVIEW and tries again when %s", async (_name, respond) => {
   const download = vi.fn(respond);
   vi.stubGlobal("fetch", download);
@@ -40,4 +41,5 @@ it.each([
     expect(result.verdict).toBe("review");
     expect(download).toHaveBeenCalledTimes(attempt);
   }
+  expect(existsSync(path.join(tmp, "label-verify-ocr", "eng.traineddata"))).toBe(false);
 });
