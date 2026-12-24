@@ -10,25 +10,46 @@ import { languageDir } from "./language";
  */
 let workerPromise: Promise<Worker> | null = null;
 
-// Rejects when a started worker's thread stops. Tesseract.js never settles the
-// job that was running, so without this a check would wait for it.
-const stopped = new WeakMap<Worker, Promise<never>>();
+// Tesseract.js never settles a job when its thread stops, so each read in
+// progress waits here to be told. A read takes itself off when it ends.
+interface Thread {
+  gone: boolean;
+  waiting: Set<(err: Error) => void>;
+}
+const threads = new WeakMap<Worker, Thread>();
 
 function watchThread(worker: Worker): void {
   // The thread is not in Tesseract.js's types.
   const thread = (worker as Worker & { worker?: NodeJS.EventEmitter }).worker;
   if (!thread) return;
-  const gone = new Promise<never>((_, reject) => {
-    // An unheard "error" event would end the server. "exit" follows it.
-    thread.on("error", (err) => console.warn(`[ocr] ${String(err)}`));
-    thread.once("exit", () => {
-      // The thread is gone, so starting another one leaves nothing behind.
-      workerPromise = null;
-      reject(new Error("OCR worker stopped"));
-    });
+  const state: Thread = { gone: false, waiting: new Set() };
+  threads.set(worker, state);
+  // An unheard "error" event would end the server. "exit" follows it.
+  thread.on("error", (err) => console.warn(`[ocr] ${String(err)}`));
+  thread.once("exit", () => {
+    // The thread is gone, so starting another one leaves nothing behind.
+    workerPromise = null;
+    state.gone = true;
+    for (const stop of state.waiting) stop(new Error("OCR worker stopped"));
+    state.waiting.clear();
   });
-  gone.catch(() => undefined);
-  stopped.set(worker, gone);
+}
+
+async function read(worker: Worker, image: Buffer) {
+  const state = threads.get(worker);
+  if (state?.gone) throw new Error("OCR worker stopped");
+  const job = worker.recognize(image, {}, { blocks: true });
+  if (!state) return job;
+  let stop: (err: Error) => void = () => undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    stop = reject;
+  });
+  state.waiting.add(stop);
+  try {
+    return await Promise.race([job, stopped]);
+  } finally {
+    state.waiting.delete(stop);
+  }
 }
 
 function startWorker(dir: string): Promise<Worker> {
@@ -75,9 +96,7 @@ export const tesseractEngine: OcrEngine = {
       throw new DOMException("aborted", "AbortError");
     }
     const worker = await getWorker();
-    const job = worker.recognize(image, {}, { blocks: true });
-    const gone = stopped.get(worker);
-    const { data } = await (gone ? Promise.race([job, gone]) : job);
+    const { data } = await read(worker, image);
 
     const recognizedWords = (data.blocks ?? []).flatMap((block) =>
       block.paragraphs.flatMap((paragraph) =>
