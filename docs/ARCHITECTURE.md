@@ -51,7 +51,7 @@ For one POST to `/api/verify`:
 3. **Extract and OCR in parallel** (`src/lib/verify.ts:verifyLabel`).
    - The vision extractor (`src/lib/vision/gemini.ts`) issues a single structured-output JSON-schema call to Gemini 3.1 Flash Lite. The prompt requests all seven declared fields plus the Government-Warning block (`raw_text`, `prefix_text`, `prefix_bbox`, `prefix_appears_bold`, `prefix_appears_caps`).
    - Concurrently, `tesseract.js` produces word-level bounding boxes and confidences. The OCR text is not passed into the vision prompt; OCR exists for the Government-Warning bold/size measurements only.
-   - Both calls share an `AbortController` bounded by the per-mode vision timeout. The Government-Warning validator awaits OCR up to an 8-second cap before falling back to model-self-reported bold/caps flags.
+   - Both calls share an `AbortController` bounded by the per-mode vision timeout. The Government-Warning validator awaits OCR up to an 8-second cap before falling back to model-self-reported bold/caps flags. The three bundled demo samples may wait until 45 seconds after the request started.
 4. **Match fields** (`src/lib/matching/`). Seven independent comparators run in parallel (`Promise.all`). Each returns `{ status: pass | fail | review, expected, actual, confidence, reason? }`. Notable semantics:
    - `brand`: Levenshtein + token-set similarity. Thresholds in `brand.ts`.
    - `abv`: percentage-point tolerance differentiated by `class_category` (TTB rules differ for beer / wine / spirits). See `abv.ts`.

@@ -11,7 +11,11 @@ export const OFFLINE_SAMPLE_NOTE =
   "Offline sample result. No AI model was called: the label fields come from a recorded sample extraction, and the comparison and Government Warning checks ran on this server.";
 
 export const OFFLINE_DEMO_NOTICE =
-  "This public build makes no AI model calls and uses no API keys. The three samples run the real comparison and Government Warning checks on recorded sample extractions. The demo keeps your label images and application files on your device.";
+  "This public build makes no AI model calls and uses no API keys. The three samples run the real comparison and Government Warning checks on recorded sample extractions.";
+
+/** Uploads need a model key, so a visitor's own label needs a local copy. */
+export const RUN_LOCALLY_URL =
+  "https://github.com/XanderXML-Bit/label-verify#run-it-locally";
 
 export const PRIVACY_NOTICE =
   "This demo stores your theme, view mode, and reviewer ID in this browser. Clear this site's data to remove them. The reviewer ID appears in the result's JSON export and printed PDF. Vercel receives your IP address and request data for each visit.";

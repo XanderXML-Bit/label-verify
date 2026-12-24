@@ -57,7 +57,7 @@ export function SampleAffordance({ onPick, disabled }: SampleAffordanceProps) {
       <h3 id="samples-heading" className="text-label font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
         Try a sample
       </h3>
-      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+      <p className="demo-live-only mt-1 text-sm text-slate-600 dark:text-slate-300">
         Pre-populated examples so you can see end-to-end results without
         filling the form. One of each verdict type.
       </p>

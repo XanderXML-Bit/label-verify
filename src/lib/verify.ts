@@ -62,6 +62,12 @@ interface VerifyOptions {
   /** Hard wall-clock budget for the vision call in ms. */
   visionTimeoutMs?: number;
   /**
+   * Keep waiting for OCR until this many ms after the request started, if
+   * that is longer than DEFAULT_OCR_WAIT_MS. Only the bundled demo samples
+   * set this.
+   */
+  ocrDeadlineMs?: number;
+  /**
    * Override the default preprocessing behaviour. Used by tests that pass
    * tiny synthetic images and want to skip the wave-31j Lanczos upscale.
    * Production never sets this.
@@ -87,6 +93,7 @@ interface VerifyOptions {
 // when the primary provider fails. Explicit `opts.extractor` and
 // `opts.visionTimeoutMs` remain for tests and internal dependency injection.
 const DEFAULT_VISION_TIMEOUT_MS = 60_000;
+const DEFAULT_OCR_WAIT_MS = 8_000;
 const PRODUCTION_MODE_ID = "default";
 
 /**
@@ -348,11 +355,17 @@ export async function verifyLabel(
   const ocrFinal = await Promise.race([
     ocrPromise,
     new Promise<null>((resolve) => {
-      ocrRaceTimer = setTimeout(() => resolve(null), 8_000);
+      ocrRaceTimer = setTimeout(
+        () => resolve(null),
+        Math.max(
+          DEFAULT_OCR_WAIT_MS,
+          (opts.ocrDeadlineMs ?? 0) - (performance.now() - startTotal),
+        ),
+      );
     }),
   ]);
   if (ocrRaceTimer) clearTimeout(ocrRaceTimer);
-  // OCR has either landed or the 8 s race timed out — either way the
+  // OCR has either landed or the race timed out — either way the
   // OCR controller's wall-clock is no longer needed.
   clearTimeout(ocrTimeoutHandle);
   const gov = await validateGovernmentWarning({
@@ -997,7 +1010,7 @@ export async function extractOnly(
   const ocrFinal = await Promise.race([
     ocrPromise,
     new Promise<null>((resolve) => {
-      ocrRaceTimer = setTimeout(() => resolve(null), 8_000);
+      ocrRaceTimer = setTimeout(() => resolve(null), DEFAULT_OCR_WAIT_MS);
     }),
   ]);
   if (ocrRaceTimer) clearTimeout(ocrRaceTimer);

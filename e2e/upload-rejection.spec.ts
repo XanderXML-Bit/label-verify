@@ -12,7 +12,9 @@ import { isOfflineDemo } from "./demo-mode";
 test.describe("Upload rejection — non-image files", () => {
   test("Drops a .exe → red rejection banner with the filename", async ({
     page,
+    request,
   }) => {
+    test.skip(await isOfflineDemo(request), "the offline demo hides the upload area; covered by offline-demo.spec.ts");
     await page.goto("/");
     // Simulate a file with .exe extension. The classifyFile helper
     // rejects anything not in the image / application MIME whitelist.
@@ -30,7 +32,9 @@ test.describe("Upload rejection — non-image files", () => {
 
   test("Drops a .gif → rejection (only JPEG/PNG/WebP/HEIC/PDF allowed)", async ({
     page,
+    request,
   }) => {
+    test.skip(await isOfflineDemo(request), "the offline demo hides the upload area; covered by offline-demo.spec.ts");
     await page.goto("/");
     await page.setInputFiles('input[type="file"]', {
       name: "anim.gif",

@@ -1,4 +1,5 @@
 import { test, expect, devices, type Page } from "@playwright/test";
+import { isOfflineDemo } from "./demo-mode";
 
 // A fresh page load must not move focus or scroll. An earlier effect
 // focused the "Choose files" button on mount, which scrolled a 390 px
@@ -53,16 +54,20 @@ test.describe("iOS user agent (iPhone 13)", () => {
 
   test("no focus or scroll on load; chooser moves focus in and back out", async ({
     page,
+    request,
   }) => {
+    const offline = await isOfflineDemo(request);
     await page.goto("/");
     const trigger = page.getByRole("button", { name: CHOOSE_FILES });
     // On iOS the trigger becomes a menu button after its mount effect runs.
-    await expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    if (!offline) await expect(trigger).toHaveAttribute("aria-haspopup", "menu");
     await waitForHydration(page);
 
     const onLoad = await focusAndScroll(page);
     expect(onLoad.scrollY).toBe(0);
     expect(onLoad.active).toBe("BODY");
+    // The offline demo has no file picker to open.
+    if (offline) return;
 
     await trigger.click();
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
