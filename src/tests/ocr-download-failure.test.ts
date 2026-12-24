@@ -37,6 +37,8 @@ it.each([
   for (const attempt of [1, 2]) {
     const result = await verifyLabel(image, sample.declared, {
       extractor: new OfflineSampleExtractor("pass"),
+      // OCR never gets the image here, so skip the slow upscale.
+      preprocessOpts: { maxEdge: 400, enlarge: false },
     });
     expect(result.verdict).toBe("review");
     expect(download).toHaveBeenCalledTimes(attempt);
