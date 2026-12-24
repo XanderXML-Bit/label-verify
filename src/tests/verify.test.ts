@@ -99,7 +99,7 @@ const COMPLIANT_FIELDS: ExtractedFields = {
 };
 
 describe("verifyLabel (happy path)", () => {
-  it("PASS on a fully compliant extraction", async () => {
+  it("leaves only the hand checks on a fully compliant extraction", async () => {
     const img = await tinyJpeg();
     const result = await verifyLabel(
       img,
@@ -121,8 +121,10 @@ describe("verifyLabel (happy path)", () => {
       },
       { extractor: buildExtractor(COMPLIANT_FIELDS) },
     );
-    expect(result.verdict).toBe("pass");
-    expect(result.governmentWarning.status).toBe("pass");
+    expect(result.verdict).toBe("review");
+    expect(result.handCheck).toEqual({ minTypeMm: 2 });
+    expect(result.governmentWarning.status).toBe("review");
+    expect(result.governmentWarning.photoStatus).toBe("pass");
     expect(result.fields.brand_name.status).toBe("pass");
     expect(result.fields.abv_percent.status).toBe("pass");
     expect(result.timings.total).toBeGreaterThanOrEqual(0);
@@ -345,11 +347,11 @@ describe("verifyLabel (happy path)", () => {
     expect(result.verdict).toBe("fail");
   });
 
-  it("WAVE-25: PASS is never downgraded by the null-extraction net", async () => {
-    // The safety net only upgrades FAIL → REVIEW. A clean PASS
-    // verdict stays PASS even if some unrelated null check were
+  it("WAVE-25: the null-extraction net leaves a clean label alone", async () => {
+    // The safety net only upgrades FAIL → REVIEW. A clean label keeps
+    // its hand-check offer even if some unrelated null check were
     // triggered (defensive — null-extracted fields shouldn't be
-    // in a PASS verdict, but verify the guard).
+    // in a clean result, but verify the guard).
     const img = await tinyJpeg();
     const result = await verifyLabel(
       img,
@@ -371,6 +373,8 @@ describe("verifyLabel (happy path)", () => {
       },
       { extractor: buildExtractor(COMPLIANT_FIELDS) },
     );
-    expect(result.verdict).toBe("pass");
+    expect(result.verdict).toBe("review");
+    expect(result.handCheck).toEqual({ minTypeMm: 2 });
+    expect(result.reviewReasons.join(" ")).not.toMatch(/could not read/);
   });
 });

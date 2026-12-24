@@ -139,12 +139,12 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
     delete process.env.MODEL_FALLBACK;
   });
 
-  it("fires on a model-self-report-only bold-PASS and restores PASS on agreement", async () => {
+  it("fires on a model-self-report-only bold-PASS and offers the hand check on agreement", async () => {
     // Wave-7 change: on a fully-compliant primary extraction with the
     // bold subscore taking the model-self-report-only fallback (no OCR
     // pixel measurement disagreed), the orchestrator fires the second-
     // opinion call to corroborate. If the second model also reports
-    // bold = pass, the verdict stays PASS and no review reason is
+    // bold = pass, the hand check is offered and no disagreement is
     // surfaced — independent cross-provider agreement substitutes for
     // pixel measurement. The mock OCR + tiny white JPEG in this suite
     // exercise exactly that fallback branch.
@@ -164,8 +164,9 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
       extractor: buildExtractor(compliantFields()),
     });
 
-    expect(result.governmentWarning.status).toBe("pass");
-    expect(result.verdict).toBe("pass");
+    expect(result.verdict).toBe("review");
+    expect(result.handCheck).toEqual({ minTypeMm: 2 });
+    expect(result.reviewReasons).toHaveLength(1);
     // Second opinion fired (mock returns the same compliant warning,
     // so it agrees with the primary).
     expect(mockSecondOpinionExtract).toHaveBeenCalledTimes(1);
@@ -188,10 +189,9 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
     expect(result.verdict).toBe("fail");
   });
 
-  it("restores PASS only when second-opinion bold also passes (disagreement → REVIEW)", async () => {
+  it("withholds the hand check when the second opinion disagrees about bold", async () => {
     // Same fully-compliant primary as above, but the second opinion
-    // disagrees about bold. Per the wave-7 design, the verdict
-    // downgrades from PASS → REVIEW with a disagreement reason.
+    // disagrees about bold: no hand check, and a disagreement reason.
     const compliant = compliantFields();
     const secondOpinionBoldFail = compliantFields();
     secondOpinionBoldFail.government_warning.value!.prefix_appears_bold = false;
@@ -210,9 +210,10 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
       extractor: buildExtractor(compliant),
     });
 
-    expect(result.governmentWarning.status).toBe("pass");
+    expect(result.governmentWarning.photoStatus).toBe("pass");
+    expect(result.handCheck).toBeUndefined();
     expect(mockSecondOpinionExtract).toHaveBeenCalledTimes(1);
-    // Verdict downgrades because second opinion disagrees on bold.
+    // Verdict stays in review because second opinion disagrees on bold.
     expect(result.verdict).toBe("review");
     expect(result.reviewReasons.some((r) => /bold subscore/i.test(r))).toBe(true);
     expect(result.secondOpinion?.agreesWithPrimary).toBe(false);
@@ -282,7 +283,8 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
     expect(mockSecondOpinionExtract).toHaveBeenCalledTimes(1);
     expect(result.secondOpinion).toBeDefined();
     expect(result.secondOpinion!.agreesWithPrimary).toBe(false);
-    expect(result.secondOpinion!.governmentWarning.status).toBe("pass");
+    expect(result.secondOpinion!.governmentWarning.photoStatus).toBe("pass");
+    expect(result.handCheck).toBeUndefined();
   });
 
   it("does NOT fire when OPENAI_API_KEY is unset (no fallback available)", async () => {

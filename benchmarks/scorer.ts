@@ -209,7 +209,9 @@ export async function scoreImage(
     gw_truth.prefix_bold === true &&
     gw_truth.meets_size_minimum === true;
   const truthStatus: "pass" | "fail" = truthCompliant ? "pass" : "fail";
-  const predictedStatus = gw.status;
+  // Score what the tool read from the photo. The app itself never passes type
+  // size or weight, which would make every compliant label count as wrong.
+  const predictedStatus = gw.photoStatus ?? gw.status;
   push(
     "government_warning",
     (predictedStatus === "pass") === (truthStatus === "pass"),

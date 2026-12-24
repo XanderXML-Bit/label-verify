@@ -94,7 +94,7 @@ Runs every image × {correct ground-truth, perturbed wrong-declared} through the
   - `caps`: prefix is all-caps after Unicode-fold (including small-caps codepoints).
   - `bold`: prefix stroke width ≥ 1.4 × body stroke width via the classical-CV stroke-width transform (`src/lib/validation/bold-size.ts`). Ambiguous middle (1.2–1.4×) returns `review`. Falls back to the model's `prefix_appears_bold` flag at advisory 0.6 confidence when OCR cannot locate the prefix.
   - `size`: prefix glyph height ≥ §16.22 minimum (1 mm small container / 2 mm large), bbox → mm via declared net contents.
-  - Aggregate: worst-of across the four subscores.
+  - Aggregate: worst-of across the four subscores. In the app, `bold` and `size` are capped at `review` because a photo cannot show them.
 
 ## 6. Statistical reporting
 
@@ -106,7 +106,7 @@ Every benchmark run reports:
 - **Per-field false-negative rate for Government Warning**, separately from overall accuracy. FN = "passed a non-compliant label" — the regulator-relevant direction.
 - **Per-stratum breakdown** (SVG synthetic vs photo-realistic AI), reported separately rather than pooled.
 
-The bench scorer treats a `REVIEW` outcome the same as a `FAIL` when computing accuracy — only an unambiguous PASS counts as correct. This is a deliberately strict measurement convention. In the production orchestrator, REVIEW is a routed-to-human verdict with a regulation-citing reason, so the headline metric understates the operator-level outcome (see [`FAILURE-MODES.md`](FAILURE-MODES.md) §F1).
+The corpus scorer (`benchmarks/scorer.ts`) scores the warning on `photoStatus`, the reading before that cap. The cross-pair bench uses the app's verdict, so it can no longer record a PASS. The bench scorer treats a `REVIEW` outcome the same as a `FAIL` when computing accuracy — only an unambiguous PASS counts as correct. This is a deliberately strict measurement convention. In the production orchestrator, REVIEW is a routed-to-human verdict with a regulation-citing reason, so the headline metric understates the operator-level outcome (see [`FAILURE-MODES.md`](FAILURE-MODES.md) §F1).
 
 ## 7. Ground-truth validation
 

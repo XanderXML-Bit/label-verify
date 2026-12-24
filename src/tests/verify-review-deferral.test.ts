@@ -104,9 +104,11 @@ describe("verifyLabel: intelligence-first deferral", () => {
     const result = await verifyLabel(img, DECLARED, {
       extractor: buildExtractor(COMPLIANT_FIELDS),
     });
-    expect(result.verdict).toBe("pass");
-    expect(result.requiresHumanReview).toBe(false);
-    expect(result.reviewReasons).toEqual([]);
+    expect(result.verdict).toBe("review");
+    expect(result.handCheck).toEqual({ minTypeMm: 2 });
+    // The only reason left is the hand measurement: no field was deferred.
+    expect(result.reviewReasons).toHaveLength(1);
+    expect(result.reviewReasons[0]).toMatch(/measure them by hand/);
   });
 
   it("REVIEW when one field's confidence sits right at the threshold floor", async () => {

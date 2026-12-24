@@ -17,6 +17,7 @@ The package version is `0.1.0` in the [initial commit](https://github.com/Xander
 - A warning that writes "surgeon general" without capitals now fails.
 - A distilled spirits label that says "ABV" now fails. An alcohol statement that was not read, or has another form, goes to review.
 - A warning body that reads as bold, or type estimated under 0.8 times the minimum, goes to review instead of passing.
+- The tool no longer passes type size or text weight, which a photo cannot show, so a matching label gets Review. When nothing else is open, the reviewer can confirm both measurements. Exports record that separately as the reviewer's check.
 - Run the public demo on three recorded samples. [#85](https://github.com/XanderXML-Bit/label-verify/pull/85)
 - Keep visitor files in the browser in the public demo and refuse uploads before parsing them. [#101](https://github.com/XanderXML-Bit/label-verify/pull/101)
 - Clarify the prototype's purpose in the UI and site metadata. [#102](https://github.com/XanderXML-Bit/label-verify/pull/102)

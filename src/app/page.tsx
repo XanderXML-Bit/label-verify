@@ -1034,18 +1034,18 @@ export default function Home() {
             prompt only makes sense while the samples are on screen. */}
         {stage.kind === "idle" && (
           <p className="demo-offline-only mt-2 max-w-2xl text-slate-600 dark:text-slate-300">
-            Pick one of the three samples below to see a full pass / fail /
-            review result.
+            Pick one of the three samples below to see a result: a matching
+            label, a failing one and one to review.
           </p>
         )}
         <p className="demo-live-only detailed-only mt-2 max-w-2xl text-slate-600 dark:text-slate-300">
           Upload a label image, then add the COLA application data (PDF,
           JSON, CSV, Markdown, text, or a photo of the form) — or fill
-          the fields in manually. Returns a pass / fail / review verdict
-          in seconds.
+          the fields in manually. Returns Fail or Review in seconds. Type
+          size and text weight are yours to measure.
         </p>
         <p className="demo-live-only simple-only mt-2 max-w-2xl text-slate-600 dark:text-slate-300">
-          Upload a label image to get a pass / fail / review verdict.
+          Upload a label image to check it. You measure type size and text weight.
         </p>
         {/* The "extract-only" path is discoverable from a link below
             the form's primary Verify button. Surfacing it on idle adds

@@ -141,7 +141,7 @@ describe("labelverify-web CLI — samples command", () => {
     const r = runCli(["samples"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("Bundled samples");
-    expect(r.stdout).toContain("expected=pass");
+    expect(r.stdout).toContain("expected=review");
     expect(r.stdout).toContain("expected=fail");
     expect(r.stdout).toContain("expected=review");
   });

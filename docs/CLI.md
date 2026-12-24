@@ -46,7 +46,7 @@ npm run cli -- <command> [args] [--json]
 
 | Command | Args | Description |
 |---|---|---|
-| `verify`     | `<image> <app-or-manifest>` | Verify one label against application data (PDF/JSON/CSV/MD/TXT/DOCX/image-of-form). Exits 0 on PASS, 1 on FAIL/REVIEW. |
+| `verify`     | `<image> <app-or-manifest>` | Verify one label against application data (PDF/JSON/CSV/MD/TXT/DOCX/image-of-form). Exits 1 on FAIL or REVIEW. The app no longer returns PASS on its own. |
 | `extract`    | `<image>`                   | Extract fields + GW subscore from a label. No verdict. Useful when no application data is available. |
 | `parse-app`  | `<application-path>`        | Parse an application file into a declared-fields payload. Prints fields, source, warnings, confidence. |
 | `batch`      | `<folder>`                  | Verify every image in `<folder>`, auto-paired with same-stem application files. Mirrors the GUI's batch flow. |
@@ -104,7 +104,7 @@ Short scripts:
 
 | Code | Meaning |
 |---|---|
-| 0 | success / verdict=pass / health=ready |
+| 0 | success / health=ready |
 | 1 | network or HTTP error, verdict=fail or review, or health=not-ready |
 | 2 | invalid CLI arguments |
 

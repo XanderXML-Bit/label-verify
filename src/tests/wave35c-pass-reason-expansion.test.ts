@@ -3,10 +3,9 @@
 // Wave-35 Track 1 shipped passReason on four bins (ABV tolerance, net
 // contents, brand fuzzy, country implicit-USA / synonym, producer
 // string-fuzzy). The user pushed back asking why scope was so narrow.
-// Wave-35c extends to three additional bins:
+// Wave-35c extends to two additional bins:
 //   - compareClass: SAFE_ALIAS canon-collapse + fuzzy spelling-tolerant
 //   - compareProducer (structured path): compound non-exact + implicit-USA
-//   - validateGovernmentWarning: aggregate when any subscore confidence < 0.95
 //
 // Plus the wave-35c client-perceived end-to-end timing surface — see
 // the source-inspection pins at the bottom.
@@ -14,10 +13,6 @@
 import { describe, expect, it } from "vitest";
 import { compareClass } from "@/lib/matching/class";
 import { compareProducer } from "@/lib/matching/producer";
-import type {
-  SubscoreResult,
-  GovernmentWarningCheck,
-} from "@/lib/validation/government-warning";
 import type { VerifyResponse } from "@/lib/types";
 
 describe("Wave-35c — compareClass passReason", () => {
@@ -137,42 +132,6 @@ describe("Wave-35c — compareProducer (structured path) compound passReason", (
     );
     expect(cmp.status).toBe("pass");
     expect(cmp.passReason).toBeUndefined();
-  });
-});
-
-describe("Wave-35c — Government Warning aggregate passReason", () => {
-  it("government-warning-validator.ts contains the passReason emission block (source pin)", async () => {
-    // The integration path (REVIEW from synthetic fixtures without
-    // real bold-measurement pixels) is exercised by other tests
-    // already. Here we pin the source structure so a future refactor
-    // can't silently drop the emission logic.
-    const fs = await import("node:fs");
-    const src = fs.readFileSync(
-      "src/lib/validation/government-warning-validator.ts",
-      "utf-8",
-    );
-    expect(src).toMatch(/let passReason:\s*string \| undefined/);
-    expect(src).toMatch(/All four §16\.21\/§16\.22 subscores accepted/);
-    expect(src).toMatch(/minSubConf\s*<\s*0\.95/);
-    // The return statement must conditionally include passReason.
-    expect(src).toMatch(/\.\.\.\(passReason\s*\?\s*\{\s*passReason\s*\}\s*:\s*\{\}\)/);
-  });
-
-  it("PASS with no passReason is legal (all-high-confidence path) — the field is optional", () => {
-    // Pure type-level pin: passReason is optional and undefined is
-    // a valid state. We assert the interface exposes it as optional
-    // by constructing a GovernmentWarningCheck without passReason.
-    const fakePass: GovernmentWarningCheck = {
-      status: "pass",
-      confidence: 1,
-      subscores: {
-        text: { status: "pass", confidence: 1 } as SubscoreResult,
-        caps: { status: "pass", confidence: 1 } as SubscoreResult,
-        bold: { status: "pass", confidence: 1 } as SubscoreResult,
-        size: { status: "pass", confidence: 1 } as SubscoreResult,
-      },
-    };
-    expect(fakePass.passReason).toBeUndefined();
   });
 });
 

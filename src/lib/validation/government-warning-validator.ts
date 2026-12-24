@@ -64,8 +64,10 @@ export async function validateGovernmentWarning(input: {
   declaredNetContents: NetContents;
   imageDimsPx?: { width: number; height: number };
   ocrContext?: ValidatorOcrContext;
+  /** True when `declaredNetContents` is a stand-in because nobody gave a size. */
+  containerSizeUnknown?: boolean;
 }): Promise<GovernmentWarningCheck> {
-  const { extracted, declaredNetContents, imageDimsPx, ocrContext } = input;
+  const { extracted, declaredNetContents, imageDimsPx, ocrContext, containerSizeUnknown } = input;
 
   // If OCR is supplied, try to locate the prefix and (if possible) body
   // words once and share them between the bold and size subscores.
@@ -126,11 +128,20 @@ export async function validateGovernmentWarning(input: {
     size.confidence,
   );
 
+  // What the photo reading said before the two caps above.
+  const photoStatus = aggregateStatus([text.status, caps.status, bold.status, sizeEstimate.status]);
+  const handCheckOnly = text.status === "pass" && caps.status === "pass" && bold.status === "pass";
+
   // Plain-language reason, one sentence per check that did not pass.
   // This is what Simple mode shows a visitor, so it must not read like
   // a debug string ("caps=fail, bold=review"; design audit 2026-11-13).
   let reason: string | undefined;
-  if (status !== "pass") {
+  if (handCheckOnly && size.status !== "fail") {
+    const minimum = containerSizeUnknown
+      ? "1 mm up to 237 mL, 2 mm up to 3 L, 3 mm above 3 L; the container size is not known here"
+      : `at least ${minTypeHeightMm(toMl(declaredNetContents))} mm for this container`;
+    reason = `The wording matches the required statement. A photo cannot show two things, so measure them by hand: the type size (${minimum}) and the weight of the text (only "GOVERNMENT WARNING" in bold) (27 CFR §16.22).`;
+  } else if (status !== "pass") {
     const lines: string[] = [];
     if (text.status === "fail" && hasLowercaseSurgeonGeneral(extracted.raw_text ?? "")) {
       lines.push('"Surgeon General" must start with capital letters in the warning (27 CFR §16.21).');
@@ -164,6 +175,8 @@ export async function validateGovernmentWarning(input: {
     confidence,
     subscores: { text, caps, bold: boldChecked, size },
     reason,
+    photoStatus,
+    photoBold: bold.status,
   };
 }
 

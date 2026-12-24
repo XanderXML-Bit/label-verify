@@ -45,7 +45,7 @@ const ACCEPTED_MIME = new Set([
 ]);
 const MAX_BYTES = 10 * 1024 * 1024; // 10 MB (image upload ceiling)
 // A bundled sample makes no vision call, so OCR can use most of the 60 s.
-// On a slow server the PASS sample would otherwise end as REVIEW.
+// On a slow server the samples would otherwise be checked without OCR.
 const SAMPLE_OCR_DEADLINE_MS = 45_000;
 const RATE_LIMIT_PER_MIN = Number(process.env.RATE_LIMIT_PER_MIN ?? 60);
 

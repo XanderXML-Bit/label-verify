@@ -130,17 +130,19 @@ describe("validateGovernmentWarning", () => {
     prefix_appears_caps: true,
   };
 
-  it("PASS on a fully compliant extraction", async () => {
+  it("reads a fully compliant extraction cleanly and leaves size and weight to a person", async () => {
     const r = await validateGovernmentWarning({
       extracted: fullyCompliant,
       declaredNetContents: LARGE_CONTAINER,
       imageDimsPx: IMG_DIMS,
     });
-    expect(r.status).toBe("pass");
+    expect(r.status).toBe("review");
+    expect(r.photoStatus).toBe("pass");
     expect(r.subscores.text.status).toBe("pass");
     expect(r.subscores.caps.status).toBe("pass");
-    expect(r.subscores.bold.status).toBe("pass");
-    expect(r.subscores.size.status).toBe("pass");
+    expect(r.subscores.bold.status).toBe("review");
+    expect(r.subscores.size.status).toBe("review");
+    expect(r.reason).toMatch(/wording matches.*at least 2 mm.*weight/);
   });
 
   it("PASS when the entire warning is rendered ALL CAPS (wave-23, ai-label-0002-style)", async () => {
@@ -159,7 +161,8 @@ describe("validateGovernmentWarning", () => {
     });
     expect(r.subscores.text.status).toBe("pass");
     expect(r.subscores.caps.status).toBe("pass");
-    expect(r.status).toBe("pass");
+    expect(r.photoStatus).toBe("pass");
+    expect(r.status).toBe("review");
   });
 
   it("PASS when the warning is rendered Title Case body (wave-23)", async () => {
@@ -179,7 +182,8 @@ describe("validateGovernmentWarning", () => {
       imageDimsPx: IMG_DIMS,
     });
     expect(r.subscores.text.status).toBe("pass");
-    expect(r.status).toBe("pass");
+    expect(r.photoStatus).toBe("pass");
+    expect(r.status).toBe("review");
   });
 
   it("FAIL on paraphrased body even when rendered ALL CAPS (wave-23 regression guard)", async () => {

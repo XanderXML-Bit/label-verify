@@ -82,6 +82,12 @@ export interface VerifyResponse {
     country_of_origin: FieldComparison;
   };
   governmentWarning: GovernmentWarningCheck;
+  /**
+   * Set only when the type size and the weight of the warning are the only
+   * things left before this label could pass. A person can measure both; the
+   * tool's `verdict` stays "review" either way.
+   */
+  handCheck?: { minTypeMm: number };
   /** What the extractor saw, in case the user wants to dig in. */
   extracted: ExtractedFields;
   timings: VerifyTimings;

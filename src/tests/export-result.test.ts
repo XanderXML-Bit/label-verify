@@ -212,3 +212,30 @@ describe("export-result — safeStem", () => {
     expect(safeStem("___.png")).toBe("___");
   });
 });
+
+describe("reviewer's hand check in exports", () => {
+  const offered = () => fakeResult({ verdict: "review", handCheck: { minTypeMm: 2 } });
+
+  it("is recorded beside the tool result, never as it", () => {
+    const json = JSON.parse(singleResultToJson("a.jpg", offered(), { handCheckConfirmed: true }));
+    expect(json.result.verdict).toBe("review");
+    expect(json.reviewerCheck).toMatchObject({ result: "pass", confirmedBy: "reviewer", minTypeMm: 2 });
+    expect(json.reviewerCheck.note).toMatch(/not the tool's verdict/);
+
+    const [header, row] = singleResultToCsv("a.jpg", offered(), true).trim().split("\n");
+    expect(header!.split(",").at(-1)).toBe("reviewer_hand_check");
+    expect(row!.split(",").at(-1)).toBe('"pass (confirmed by reviewer)"');
+    expect(row).toContain('"review"');
+  });
+
+  it("is absent when not ticked, or when the server did not offer it", () => {
+    for (const [result, ticked] of [
+      [offered(), false],
+      [fakeResult({ verdict: "fail" }), true],
+    ] as const) {
+      const json = JSON.parse(singleResultToJson("a.jpg", result, { handCheckConfirmed: ticked }));
+      expect(json.reviewerCheck).toBeUndefined();
+      expect(singleResultToCsv("a.jpg", result, ticked)).not.toContain("confirmed by reviewer");
+    }
+  });
+});

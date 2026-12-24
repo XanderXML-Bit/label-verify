@@ -51,6 +51,7 @@ const CSV_HEADER = [
   "vision_ms",
   "preprocess_ms",
   "ocr_ms",
+  "reviewer_hand_check",
 ] as const;
 
 // OWASP CSV-injection mitigation. Excel, LibreOffice, and Google Sheets
@@ -73,7 +74,26 @@ function csvCell(v: unknown): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
-function rowForResult(index: number, filename: string, result: VerifyResponse): string[] {
+/**
+ * The reviewer's own measurement of type size and weight. Kept apart from the
+ * tool's result, and only recorded when the server offered the hand check.
+ */
+function reviewerCheck(result: VerifyResponse, confirmed: boolean | undefined) {
+  if (!confirmed || !result.handCheck) return undefined;
+  return {
+    result: "pass" as const,
+    confirmedBy: "reviewer" as const,
+    minTypeMm: result.handCheck.minTypeMm,
+    note: `The reviewer confirmed by hand that the warning type is at least ${result.handCheck.minTypeMm} mm and that only "GOVERNMENT WARNING" is bold. This is not the tool's verdict.`,
+  };
+}
+
+function rowForResult(
+  index: number,
+  filename: string,
+  result: VerifyResponse,
+  confirmed?: boolean,
+): string[] {
   const f = result.fields;
   const sub = result.governmentWarning.subscores;
   return [
@@ -105,6 +125,7 @@ function rowForResult(index: number, filename: string, result: VerifyResponse): 
     String(Math.round(result.timings.vision)),
     String(Math.round(result.timings.preprocess)),
     result.timings.ocr === null ? "" : String(Math.round(result.timings.ocr)),
+    reviewerCheck(result, confirmed) ? "pass (confirmed by reviewer)" : "",
   ];
 }
 
@@ -138,6 +159,7 @@ function rowForUnfinished(index: number, filename: string, status: string, error
     "",
     "",
     "",
+    "",
   ];
 }
 
@@ -149,9 +171,10 @@ function rowForUnfinished(index: number, filename: string, status: string, error
 export function singleResultToCsv(
   filename: string,
   result: VerifyResponse,
+  handCheckConfirmed?: boolean,
 ): string {
   const header = CSV_HEADER.join(",");
-  const row = rowForResult(0, filename, result).map(csvCell).join(",");
+  const row = rowForResult(0, filename, result, handCheckConfirmed).map(csvCell).join(",");
   return `${header}\n${row}\n`;
 }
 
@@ -179,6 +202,8 @@ export interface SingleJsonExport {
   exportedAt: string;
   filename: string;
   result: VerifyResponse;
+  /** Present only when the reviewer ticked both hand checks. */
+  reviewerCheck?: ReturnType<typeof reviewerCheck>;
   /**
    * Optional run metadata for the exported result.
    *
@@ -212,6 +237,8 @@ export interface SingleJsonExport {
 export interface SingleJsonExportOptions {
   reviewer?: string;
   verifiedAtIso?: string;
+  /** The reviewer ticked both hand checks. */
+  handCheckConfirmed?: boolean;
   /** Wave-35c — client-perceived end-to-end timing (ms). */
   clientTimings?: {
     compressionMs: number;
@@ -247,6 +274,7 @@ export function singleResultToJson(
     exportedAt: new Date().toISOString(),
     filename,
     result,
+    reviewerCheck: reviewerCheck(result, options?.handCheckConfirmed),
     audit:
       options?.reviewer || options?.verifiedAtIso || options?.clientTimings
         ? {

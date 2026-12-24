@@ -132,7 +132,8 @@ describe("verifyLabel — country / producer cross-link", () => {
     // producer's country component already PASSed via inference.
     expect(result.fields.country_of_origin.status).toBe("pass");
     expect(result.fields.producer.status).toBe("pass");
-    expect(result.verdict).toBe("pass");
+    expect(result.verdict).toBe("review");
+    expect(result.handCheck).toEqual({ minTypeMm: 2 });
     // The "promoted" reason text references the producer address.
     expect(result.fields.country_of_origin.reason).toMatch(
       /producer address|corroborates|domestic/i,
