@@ -480,6 +480,8 @@ export async function verifyLabel(
   // independent vision models without pixel corroboration is a much
   // stronger signal than one model's self-report alone.
   //
+  // A size-only trigger (`sizeFallbackPass`) was trialled and reverted: it
+  // turned a review into a false pass on `syn-beer-0016`.
   const boldFallbackOnlyPass =
     gov.status === "pass" &&
     gov.subscores.bold.status === "pass" &&
