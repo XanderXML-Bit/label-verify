@@ -172,6 +172,22 @@ describe("verifyLabel — second-opinion vision call on borderline GW", () => {
     expect(result.secondOpinion?.agreesWithPrimary).toBe(true);
   });
 
+  it("keeps a failed label failed when the second opinion disagrees on bold", async () => {
+    const second = compliantFields();
+    second.government_warning.value!.prefix_appears_bold = false;
+    mockSecondOpinionExtract.mockResolvedValue({
+      ...(await buildExtractor(second).extract(Buffer.alloc(0))),
+      modelId: "mock:second-opinion",
+    });
+    const result = await verifyLabel(
+      await tinyJpeg(),
+      { ...declared, abv_percent: 12 },
+      { extractor: buildExtractor(compliantFields()), preprocessOpts: { enlarge: false } },
+    );
+    expect(result.fields.abv_percent.status).toBe("fail");
+    expect(result.verdict).toBe("fail");
+  });
+
   it("restores PASS only when second-opinion bold also passes (disagreement → REVIEW)", async () => {
     // Same fully-compliant primary as above, but the second opinion
     // disagrees about bold. Per the wave-7 design, the verdict

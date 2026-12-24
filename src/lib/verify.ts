@@ -33,6 +33,7 @@ function loadOpenAiModule(): Promise<OpenAiModule> {
 import {
   compareBrand,
   compareAbv,
+  checkSpiritsStatement,
   compareNetContents,
   compareProducer,
   compareCountry,
@@ -314,11 +315,15 @@ export async function verifyLabel(
   const f = extracted.fields;
   const brand = compareBrand(declared.brand_name, f.brand_name.value);
   const cls = compareClass(declared.class_type, f.class_type.value, f.class_type.confidence);
-  const abv = compareAbv(
-    declared.abv_percent,
+  const abv = checkSpiritsStatement(
+    compareAbv(
+      declared.abv_percent,
+      declared.class_category,
+      f.abv_percent.value,
+      f.abv_percent.confidence,
+    ),
     declared.class_category,
-    f.abv_percent.value,
-    f.abv_percent.confidence,
+    f.alcohol_statement ?? null,
   );
   const nc = compareNetContents(
     declared.net_contents,
@@ -475,23 +480,12 @@ export async function verifyLabel(
   // independent vision models without pixel corroboration is a much
   // stronger signal than one model's self-report alone.
   //
-  // A borderline size measurement uses a separate check. OCR found the
-  // prefix, but its height is just above 0.8 times the minimum.
+  // A size-only trigger (`sizeFallbackPass`) was trialled and reverted: it
+  // turned a review into a false pass on `syn-beer-0016`.
   const boldFallbackOnlyPass =
     gov.status === "pass" &&
     gov.subscores.bold.status === "pass" &&
     gov.subscores.bold.confidence === 0.6;
-  // A trial `sizeFallbackPass` predicate routed the size-subscore
-  // degraded-PASS band (confidence 0.4) through the same second-
-  // opinion call the bold-fallback path uses. The regression bench
-  // flagged this as flipping `syn-beer-0016` (B3 adversarial) from
-  // review-on-correct to false-pass-on-correct — a hard-guardrail
-  // violation. The asymmetry stays: bold-fallback fires the SO
-  // because the bold subscore is the wave-28b-known weak signal on
-  // synthetic adversarials, but the size subscore's degraded band
-  // was empirically calibrated to NOT need extra corroboration.
-  // Tracked for a future wave that adjusts the size-band threshold
-  // (not the second-opinion trigger).
   // Per-field comparators that already returned REVIEW (e.g. ABV with low
   // extractor confidence, brand near-miss) also contribute a reason so the
   // reviewer sees the full picture in one place.
@@ -666,8 +660,6 @@ export async function verifyLabel(
     // corroboration. Fire a second-opinion call to corroborate or
     // refute. Post-process below restores PASS on agreement.
     boldFallbackOnlyPass;
-  // A second opinion on the size fallback produced a false PASS
-  // for `syn-beer-0016`. See the predicate above for the bold-only rule.
   if (
     govReviewBorderline &&
     !fallbackUsed &&
@@ -759,16 +751,13 @@ export async function verifyLabel(
       // Two-model agreement on bold-pass. Restore PASS verdict.
       // No review reason added — the orchestrator's safety net cleared.
     } else {
-      // Disagreement. Stay REVIEW.
-      verdict = "review";
+      // Disagreement. Lower a PASS to REVIEW; a FAIL stays failed.
+      if (verdict !== "fail") verdict = "review";
       reviewReasons.push(
         `Government Warning bold subscore: primary model self-reported bold (no OCR pixel measurement), but second-opinion ${secondOpinion.modelId} ${soBold === "fail" ? "disagrees and reports the prefix is not bold" : "is also uncertain"}. A human reviewer should confirm.`,
       );
     }
   }
-  // (Wave-33 size-fallback second-opinion symmetric handling was
-  // trialled and reverted — see the comment above `boldFallbackOnlyPass`.)
-
   const totalMs = performance.now() - startTotal;
 
   const response: VerifyResponse = {

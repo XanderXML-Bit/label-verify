@@ -5,15 +5,13 @@ import {
   PREFIX_BOLD_TARGET,
   PREFIX_FULL,
   SEPARATOR_BETWEEN_PREFIX_AND_BODY,
-  MIN_TYPE_HEIGHT_MM_LARGE,
-  MIN_TYPE_HEIGHT_MM_SMALL,
-  SMALL_CONTAINER_THRESHOLD_ML,
   BOLD_RATIO_PASS,
   BOLD_RATIO_FAIL,
   type GovernmentWarningCheck,
   type SubscoreResult,
   type SubscoreStatus,
   aggregateStatus,
+  minTypeHeightMm,
   isPrefixAllCaps,
   normalizeForTextMatch,
   canonicalStatement,
@@ -49,7 +47,7 @@ export interface ValidatorOcrContext {
  * Inputs:
  *  - `extracted`: what the vision model reported it saw.
  *  - `declaredNetContents`: needed to pick the §16.22 type-size minimum
- *    (1 mm vs 2 mm).
+ *    (1, 2 or 3 mm).
  *  - `imageDimsPx` and `prefix_bbox`: needed for the pixel→mm size check.
  *    If we can't infer a reliable pixel→mm conversion the size subscore
  *    returns REVIEW (better than a false PASS).
@@ -99,7 +97,14 @@ export async function validateGovernmentWarning(input: {
 
   const text = scoreText(extracted.raw_text);
   const caps = scoreCaps(extracted.prefix_text);
-  const bold = scoreBold(extracted.prefix_appears_bold, boldMeasurement);
+  // A bold body breaks §16.22(a)(2) however much bolder the prefix is.
+  // It never softens a prefix that already fails.
+  const prefixBold = scoreBold(extracted.prefix_appears_bold, boldMeasurement);
+  const boldBody =
+    extracted.body_appears_bold === true && prefixBold.status !== "fail";
+  const bold: SubscoreResult = boldBody
+    ? { status: "review", confidence: 0.5 }
+    : prefixBold;
   const size = scoreSize(
     extracted.prefix_bbox,
     imageDimsPx,
@@ -121,7 +126,9 @@ export async function validateGovernmentWarning(input: {
   let reason: string | undefined;
   if (status !== "pass") {
     const lines: string[] = [];
-    if (text.status === "fail") {
+    if (text.status === "fail" && hasLowercaseSurgeonGeneral(extracted.raw_text ?? "")) {
+      lines.push('"Surgeon General" must start with capital letters in the warning (27 CFR §16.21).');
+    } else if (text.status === "fail") {
       lines.push("The warning text does not match the required federal wording (27 CFR §16.21).");
     } else if (text.status === "review") {
       lines.push("The warning text could not be confirmed against the required wording; a person should check it.");
@@ -131,7 +138,9 @@ export async function validateGovernmentWarning(input: {
     } else if (caps.status === "review") {
       lines.push('It could not be confirmed that "GOVERNMENT WARNING" is in capital letters; a person should check.');
     }
-    if (bold.status === "fail") {
+    if (boldBody) {
+      lines.push('The text after "GOVERNMENT WARNING" looks bold, and only those two words may be bold (27 CFR §16.22(a)(2)). A person should check.');
+    } else if (bold.status === "fail") {
       lines.push('"GOVERNMENT WARNING" must be in bold type (27 CFR §16.22(a)(2)), and on this label it does not look bold.');
     } else if (bold.status === "review") {
       lines.push('It could not be confirmed that "GOVERNMENT WARNING" is in bold type; a person should check.');
@@ -191,6 +200,11 @@ export async function validateGovernmentWarning(input: {
 
 // ─── text subscore ──────────────────────────────────────────────────────────
 
+function hasLowercaseSurgeonGeneral(raw: string): boolean {
+  const match = /\b(surgeon)\s+(general)\b/i.exec(raw.normalize("NFKC").replace(/[\u200B\uFEFF]/g, " "));
+  return match !== null && [match[1]!, match[2]!].some((word) => !word.startsWith(word[0]!.toUpperCase()));
+}
+
 // Regulator-strict text comparison. We DO NOT relax to REVIEW on
 // paraphrase-class differences: from text alone we cannot distinguish
 // "model misread compliant label" from "label actually says X" — and
@@ -218,6 +232,11 @@ function scoreText(raw: string | null): SubscoreResult {
   // Compare against the canonical full statement after normalization.
   const got = normalizeForTextMatch(raw);
   const want = normalizeForTextMatch(canonicalStatement());
+
+  // The body may be all caps, but "Surgeon General" may not be lowercase.
+  if (hasLowercaseSurgeonGeneral(raw)) {
+    return { status: "fail", confidence: 1.0 };
+  }
 
   if (got === want) {
     return { status: "pass", confidence: 1.0 };
@@ -441,8 +460,7 @@ function scoreSize(
   const assumedLabelHeightMm = labelHeightMmFor(declaredNetContents);
   const pxPerMm = longEdgePx / assumedLabelHeightMm;
   const prefixMm = bbox.height / pxPerMm;
-  const isSmallContainer = toMl(declaredNetContents) <= SMALL_CONTAINER_THRESHOLD_ML;
-  const minMm = isSmallContainer ? MIN_TYPE_HEIGHT_MM_SMALL : MIN_TYPE_HEIGHT_MM_LARGE;
+  const minMm = minTypeHeightMm(toMl(declaredNetContents));
   return sizeFromMm(prefixMm, minMm, 0.4);
 }
 
@@ -458,22 +476,11 @@ function scoreSize(
  *   - ≥ minMm * 0.8 → pass
  *   - else            review (never FAIL — see above)
  *
- * A genuinely too-small Gov Warning will FAIL on the text + caps + bold
- * subscores in most cases. Driving a FAIL purely from a pixel-height
- * estimate causes too many false-FAILs on the photo-realistic OOD
- * corpus. Documented as advisory in README + SECURITY.
+ * The 0.8 allows for the error of the estimate. A wider band passed type
+ * that was well under the minimum, so it was removed.
  */
 // Exported for unit testing.
 //
-// Wave-15 history: attempted to relax the `< 0.8×minMm → REVIEW` cliff
-// into a two-tier `pass at degraded confidence` band starting at 0.5×.
-// Empirical N=2 bench result violated the pre-registered "false-pass-
-// on-correct must not increase by > 2" criterion — 4 new deterministic
-// false-passes on synthetic S1/S2/B1 defect cases (the px-to-mm
-// conversion over-estimated some labels above the 0.5× floor, AND
-// the degraded-confidence PASS aggregated against high-confidence
-// other subscores produced an overall PASS that bypassed the safety
-// net). That experiment was reverted.
 export function sizeFromMm(
   prefixMm: number,
   minMm: number,
@@ -481,23 +488,6 @@ export function sizeFromMm(
 ): SubscoreResult {
   if (prefixMm >= minMm * 0.8) {
     return { status: "pass", confidence };
-  }
-  // Wave-28b (2026-05-14): degraded-PASS band 0.65–0.80 ×minMm.
-  // Re-applies the wave-26 attempt under the new stratified guardrail
-  // (`docs/BENCH-PROTOCOL.md`). The empirical bench in
-  // wave-26 showed this band moves 11+ real-photo compliant labels
-  // from REVIEW → PASS while adding 1 fp-on-correct on a synthetic
-  // adversarial S2 case. Pre-wave-28 single-budget criterion rejected
-  // the change; stratified criterion accepts because the synthetic
-  // adversarial budget (+2 conditional on real-photo gain ≥ 5×)
-  // is satisfied and the regulator-critical compliant.fp-on-correct
-  // stays at 0.
-  //
-  // The degraded-PASS confidence (0.4) is below the orchestrator's
-  // REVIEW_CONFIDENCE_THRESHOLD (0.55), so the verdict still routes
-  // to REVIEW when other fields are also borderline — bounded harm.
-  if (prefixMm >= minMm * 0.65) {
-    return { status: "pass", confidence: Math.min(confidence, 0.4) };
   }
   return { status: "review", confidence: Math.min(confidence, 0.5) };
 }

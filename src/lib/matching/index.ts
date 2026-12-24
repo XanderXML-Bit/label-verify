@@ -35,7 +35,7 @@ export interface FieldComparison {
 }
 
 export { compareBrand, normalizeBrand } from "./brand";
-export { compareAbv, abvTolerancePP, type ClassCategory } from "./abv";
+export { compareAbv, checkSpiritsStatement, abvTolerancePP, type ClassCategory } from "./abv";
 export { compareNetContents, toMl } from "./net-contents";
 export { compareProducer } from "./producer";
 export { compareCountry } from "./country";

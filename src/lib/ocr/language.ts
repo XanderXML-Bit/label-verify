@@ -15,13 +15,11 @@ function isLanguageFile(data: Buffer): boolean {
 
 // Download here, not inside the worker: a failure is then an ordinary
 // rejection, and no worker thread is started that we could not stop.
-async function savedLanguage(): Promise<Buffer> {
-  const dir = path.join(tmpdir(), "label-verify-ocr");
-  const file = path.join(dir, "eng.traineddata");
+async function checkedLanguage(file: string): Promise<{ data: Buffer; downloaded: boolean }> {
   // A wrong or cut-off file makes Tesseract.js 7 crash, so check the saved
   // copy as well as the download.
   const saved = await readFile(file).catch(() => null);
-  if (saved && isLanguageFile(saved)) return saved;
+  if (saved && isLanguageFile(saved)) return { data: saved, downloaded: false };
 
   const res = await fetch(LANGUAGE_URL, { signal: AbortSignal.timeout(45_000) });
   if (!res.ok) throw new Error(`OCR language download failed: HTTP ${res.status}`);
@@ -29,10 +27,14 @@ async function savedLanguage(): Promise<Buffer> {
   if (!isLanguageFile(data)) {
     throw new Error("OCR language download failed: unexpected content");
   }
-  // Saving only spares a later start the download, so OCR goes on without it.
+  return { data, downloaded: true };
+}
+
+// Saving only spares a later start the download, so OCR goes on without it.
+async function saveLanguage(file: string, data: Buffer): Promise<void> {
   const part = `${file}.${process.pid}`;
   try {
-    await mkdir(dir, { recursive: true });
+    await mkdir(path.dirname(file), { recursive: true });
     // Rename so a half-written file is never read. Tesseract accepts gzip.
     await writeFile(part, data);
     await rename(part, file);
@@ -40,14 +42,15 @@ async function savedLanguage(): Promise<Buffer> {
     console.warn(`[ocr] language file not saved: ${String(err)}`);
     await rm(part, { force: true }).catch(() => undefined);
   }
-  return data;
 }
 
 // The worker opens its file by path, later. Give it the checked bytes in a new
 // private folder, so a change to the saved copy cannot reach it. The caller
-// removes the folder.
+// removes the folder. It is written before the saved copy, so a nearly full
+// temp folder goes to the file the worker needs.
 export async function languageDir(): Promise<string> {
-  const data = await savedLanguage();
+  const file = path.join(tmpdir(), "label-verify-ocr", "eng.traineddata");
+  const { data, downloaded } = await checkedLanguage(file);
   const own = await mkdtemp(path.join(tmpdir(), "label-verify-ocr-"));
   try {
     await writeFile(path.join(own, "eng.traineddata"), data);
@@ -55,5 +58,6 @@ export async function languageDir(): Promise<string> {
     await rm(own, { recursive: true, force: true }).catch(() => undefined);
     throw err;
   }
+  if (downloaded) await saveLanguage(file, data);
   return own;
 }

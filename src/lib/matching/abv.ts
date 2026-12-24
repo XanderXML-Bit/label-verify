@@ -32,6 +32,55 @@ export function abvTolerancePP(cls: ClassCategory, abv: number): number {
   }
 }
 
+/**
+ * The wordings 27 CFR §5.65(b) allows for distilled spirits: "alcohol N
+ * percent by volume", "N percent alcohol by volume" or "alcohol by volume N
+ * percent", with "alc", "%", "/" and "vol" as the only short forms.
+ */
+function isAllowedSpiritsStatement(statement: string): boolean {
+  const s = statement
+    .toLowerCase()
+    .replace(/[()[\]:,“”"]|\.(?!\d)|(?<!\d)\./g, " ")
+    .replace(/\balcohol\b/g, "alc")
+    .replace(/\bvolume\b/g, "vol")
+    .replace(/\bpercent\b/g, "%")
+    .replace(/\bby\b/g, "/")
+    .replace(/\s+/g, " ");
+  // \b after "vol" keeps a longer word such as "volumetric" out.
+  return /alc ?\/? ?\d+(\.\d+)? ?% ?\/ ?vol\b|\d+(\.\d+)? ?% ?alc ?\/ ?vol\b|alc ?\/ ?vol ?\d+(\.\d+)? ?%/.test(s);
+}
+
+/**
+ * The number can match while the wording is not allowed. Only distilled
+ * spirits are checked, and the check can lower a result but never raise it.
+ */
+export function checkSpiritsStatement(
+  result: FieldComparison,
+  cls: ClassCategory,
+  statement: string | null,
+): FieldComparison {
+  if (cls !== "distilled_spirits" || result.status === "fail") return result;
+  // "ABV" is checked first: an allowed wording beside it does not excuse it.
+  const usesAbv = statement !== null && /\ba\.?\s*b\.?\s*v\b/i.test(statement);
+  if (!usesAbv && statement && isAllowedSpiritsStatement(statement)) return result;
+  const { passReason: _passReason, ...rest } = result;
+  void _passReason;
+  if (usesAbv) {
+    return {
+      ...rest,
+      status: "fail",
+      reason: `The label says "${statement}". "ABV" is not an allowed abbreviation for distilled spirits (27 CFR §5.65(b)). Use a form such as "40% alc/vol".`,
+    };
+  }
+  return {
+    ...rest,
+    status: "review",
+    reason: statement
+      ? `Check the wording "${statement}" against the allowed forms, such as "40% alc/vol" (27 CFR §5.65(b)).`
+      : "The wording of the alcohol statement was not read, so it could not be checked (27 CFR §5.65(b)).",
+  };
+}
+
 export function compareAbv(
   declared: number,
   cls: ClassCategory,
