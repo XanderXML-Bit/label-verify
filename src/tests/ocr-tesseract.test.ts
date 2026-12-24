@@ -362,3 +362,23 @@ describe("warmupTesseract — eager worker init", () => {
     expect(recognizeSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("tesseractEngine — a worker that fails to start", () => {
+  it("rejects when Tesseract.js reports an error without settling, then starts afresh", async () => {
+    vi.resetModules();
+    const createWorker = vi
+      .fn()
+      // Tesseract.js 7 calls errorHandler and leaves its promise pending.
+      .mockImplementationOnce((_l, _o, options: { errorHandler: (e: string) => void }) => {
+        setTimeout(() => options.errorHandler("initialization failed"), 0);
+        return new Promise(() => undefined);
+      })
+      .mockResolvedValue({});
+    vi.doMock("tesseract.js", () => ({ createWorker }));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { warmupTesseract } = await import("@/lib/ocr/tesseract");
+    await expect(warmupTesseract()).rejects.toBe("initialization failed");
+    await warmupTesseract();
+    expect(createWorker).toHaveBeenCalledTimes(2);
+  });
+});

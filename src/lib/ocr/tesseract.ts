@@ -1,3 +1,6 @@
+import { access, mkdir, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createWorker, type Worker } from "tesseract.js";
 import type { OcrEngine, OcrResult, OcrWord } from "./index";
 
@@ -8,16 +11,48 @@ import type { OcrEngine, OcrResult, OcrWord } from "./index";
  */
 let workerPromise: Promise<Worker> | null = null;
 
-async function getWorker(): Promise<Worker> {
-  if (!workerPromise) {
-    workerPromise = (async () => {
-      const w = await createWorker("eng", undefined, {
-        // Tesseract worker logs are noisy; suppress in prod by default.
-        logger: () => undefined,
-      });
-      return w;
-    })();
+// The same file Tesseract.js would download by itself.
+const LANGUAGE_URL =
+  "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz";
+
+// Download here, not inside the worker: a failure is then an ordinary
+// rejection, and no worker thread is started that we could not stop.
+async function languageDir(): Promise<string> {
+  const dir = path.join(tmpdir(), "label-verify-ocr");
+  const file = path.join(dir, "eng.traineddata");
+  try {
+    await access(file);
+  } catch {
+    const res = await fetch(LANGUAGE_URL, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`OCR language download failed: HTTP ${res.status}`);
+    await mkdir(dir, { recursive: true });
+    // Rename so a half-written file is never read. Tesseract accepts gzip.
+    await writeFile(`${file}.${process.pid}`, Buffer.from(await res.arrayBuffer()));
+    await rename(`${file}.${process.pid}`, file);
   }
+  return dir;
+}
+
+async function startWorker(): Promise<Worker> {
+  const cachePath = await languageDir();
+  // Without errorHandler, Tesseract.js throws where nothing can catch it and
+  // the process exits. With one, a failed start never settles, so reject here.
+  return new Promise<Worker>((resolve, reject) => {
+    createWorker("eng", undefined, {
+      cachePath,
+      errorHandler: reject,
+      // Tesseract worker logs are noisy; suppress in prod by default.
+      logger: () => undefined,
+    }).then(resolve, reject);
+  });
+}
+
+function getWorker(): Promise<Worker> {
+  workerPromise ??= startWorker().catch((err: unknown) => {
+    workerPromise = null; // the next check tries again
+    console.warn(`[ocr] worker start failed: ${String(err)}`);
+    throw err;
+  });
   return workerPromise;
 }
 
