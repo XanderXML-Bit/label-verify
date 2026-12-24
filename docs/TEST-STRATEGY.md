@@ -93,7 +93,7 @@ Runs every image × {correct ground-truth, perturbed wrong-declared} through the
   - `text`: normalized exact match against the canonical §16.21 body.
   - `caps`: prefix is all-caps after Unicode-fold (including small-caps codepoints).
   - `bold`: prefix stroke width ≥ 1.4 × body stroke width via the classical-CV stroke-width transform (`src/lib/validation/bold-size.ts`). Ambiguous middle (1.2–1.4×) returns `review`. Falls back to the model's `prefix_appears_bold` flag at advisory 0.6 confidence when OCR cannot locate the prefix.
-  - `size`: prefix glyph height ≥ §16.22 minimum (1 mm small container / 2 mm large), bbox → mm via declared net contents.
+  - `size`: prefix glyph height ≥ §16.22 minimum (1 mm up to 237 ml, 2 mm up to 3 L, 3 mm above), bbox → mm via declared net contents.
   - Aggregate: worst-of across the four subscores. In the app, `bold` and `size` are capped at `review` because a photo cannot show them.
 
 ## 6. Statistical reporting

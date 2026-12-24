@@ -473,7 +473,7 @@ function mean(xs: number[]): number {
 export interface SizeMeasurement {
   /** Estimated glyph height of the prefix in millimeters. */
   prefixMm: number;
-  /** §16.22 minimum for the declared container size (1mm or 2mm). */
+  /** §16.22 minimum for the declared container size (1, 2 or 3 mm). */
   minMm: number;
   /** True if prefixMm ≥ minMm (no rounding band — caller may add one). */
   pass: boolean;
